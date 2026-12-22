@@ -71,6 +71,23 @@ State is stored as JSON, so what goes in has to come out the same.
 - **They stop at 28 KB**, below the cap on results, so that the note with the offset of the next page is never cut off.
 - `grep` skips `.git`, binary files and symbolic links, and says when files could not be read. It looks at the first megabyte of each line.
 
+## Retries
+
+- **An attempt is a whole reply**, from the request to `message_stop`. If it breaks off, everything in it is thrown away, complete tool calls included, and the same request is sent again.
+- **The core does not know about retries.** It sees one result per turn, so `MaxTurns` counts a turn once, however many attempts it took.
+- **The wait is random between zero and a limit** that starts at 500 ms and doubles up to 30 s. Clients that failed together would otherwise all come back together.
+- **`retry-after` replaces the backoff as it is**, without jitter and without the 30 s limit. Coming back sooner would only fail again. How long is too long is up to the caller's context.
+- **`x-should-retry: false` is obeyed.** `true` is not, since a request that got a 4xx is wrong and will stay wrong.
+- **An error after the last attempt matches both `retry.ErrExhausted` and the last failure.** An error from a context that ended during a wait matches only the context's error, so that nobody takes it for a reason to try again.
+- **Zero fields in `retry.Policy` mean the default**, unlike the limits in `core.Config`. Retrying without any limit is never what anyone wants.
+- **All waiting between attempts goes through `retry.Clock`**, so tests take no time and can check the exact waits.
+
+Known gaps:
+
+- Tokens used by failed attempts are not counted, because `provider.Collect` returns nothing on failure.
+- A stream that goes quiet while its connection stays up is not a failure, so nothing is retried. Only the context limits that wait.
+- A 429 for a used-up spending limit looks like any other 429, so it takes five attempts to fail.
+
 ## Driver
 
 - `provider.Collect` assembles a stream into a reply. On failure it returns nothing at all, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.
@@ -78,5 +95,5 @@ State is stored as JSON, so what goes in has to come out the same.
 - After cancellation no further tools start. The calls that did not run get `IsError` results, and `Run` returns the context's error.
 - `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`.
 - Calls to an observer never overlap, even while tools run in parallel.
-- An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript.
+- An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript, and a `Retry` event says that the reply starts over. The CLI cannot take back what it has printed, and holding text back until the reply is complete would defeat streaming.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.
