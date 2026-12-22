@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/syedshariq-a/harness/agent"
 	"github.com/syedshariq-a/harness/agent/core"
@@ -104,6 +105,10 @@ func (p *printer) OnEvent(ev agent.Event) {
 			fmt.Fprint(p.stdout, ev.Text)
 			p.midLine = !strings.HasSuffix(ev.Text, "\n")
 		}
+	case agent.Retry:
+		p.endLine()
+		fmt.Fprintf(p.stderr, "harness: attempt %d failed, starting the reply over in %v: %q\n",
+			ev.Attempt, ev.Wait.Round(time.Millisecond), ev.Err)
 	case agent.ToolStart:
 		p.endLine()
 		// Quoted, so that input cannot carry control codes to the terminal.
