@@ -2,7 +2,7 @@
 
 A provider-agnostic agent loop in Go, written from scratch: no agent framework and no LLM SDK.
 
-**Status:** early. The loop streams replies from the Anthropic Messages API and runs tools one at a time. Useful built-in tools, parallel tool calls, retries, budgets and context compaction are not there yet.
+**Status:** early. The loop streams replies from the Anthropic Messages API and runs tools, in parallel where that is safe. Retries, budgets and context compaction are not there yet.
 
 ## How it fits together
 
@@ -11,7 +11,8 @@ A provider-agnostic agent loop in Go, written from scratch: no agent framework a
 | `provider` | The normalized request, message and event types that every model adapter speaks |
 | `agent/core` | The loop as a pure state machine: state and last outcome in, new state and next effect out |
 | `agent` | The driver that carries out the effects: calls the model, runs the tools |
-| `tool` | The tool interface and registry |
+| `tool` | Typed tools with schemas from Go structs, and their registry |
+| `tool/builtin` | `read_file`, `list_dir` and `grep`, confined to one directory |
 | `provider/anthropic` | The Anthropic Messages API over plain HTTP |
 | `provider/fake` | A scripted model for tests |
 | `sse` | A server-sent events parser |
@@ -23,10 +24,25 @@ A provider-agnostic agent loop in Go, written from scratch: no agent framework a
 
 ```bash
 export ANTHROPIC_API_KEY=...
-go run ./cmd/harness "Use the echo tool to say hi, then tell me what it said."
+go run ./cmd/harness -root . "How does the agent decide which tools run in parallel?"
 ```
 
-The answer is printed as it arrives. Echo is the only tool so far.
+The answer is printed as it arrives. The agent can read the files below `-root` but not change them, and what it reads is sent to the model.
+
+## Tools
+
+```go
+type weatherInput struct {
+	City string `json:"city" desc:"city to look up"`
+	Days int    `json:"days,omitempty" desc:"days ahead, 0 for today"`
+}
+
+weather := tool.New("get_weather", "Gets the forecast for a city.",
+	func(ctx context.Context, in weatherInput) (string, error) { ... },
+	tool.WithConcurrency(tool.Safe), tool.WithTimeout(10*time.Second))
+```
+
+The input schema comes from the struct, and input that does not match it never reaches the function. A tool runs alone unless it says that it is `Safe` to run in parallel.
 
 ## Development
 

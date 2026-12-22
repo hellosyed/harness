@@ -54,11 +54,29 @@ State is stored as JSON, so what goes in has to come out the same.
 - **Thinking blocks are dropped.** Current models always think, and the API accepts a conversation with all of its thinking blocks removed, but the model then loses its earlier reasoning after every tool call. Keeping them needs a new kind of message part.
 - `testdata/anthropic` was written by hand from the examples in the API documentation. It is not a recording.
 
+## Tools
+
+- **The schema comes from a small reflector**, which knows only what tool input needs. `tool.New` panics on a type it cannot describe, such as `time.Time`, so the mistake shows up when the program starts and not in the middle of a run.
+- **Fields are required unless marked `omitempty` or `omitzero`.** Input is checked against the schema before the function runs, because `encoding/json` would let missing, null, unknown and wrongly capitalized fields pass and leave zero values behind.
+- **Tools are `Exclusive` unless they say otherwise.** Running a tool in parallel by mistake can do harm, while running it alone only takes longer.
+- **A batch runs its Safe calls together, then its Exclusive calls in order.** Results always go back in call order.
+- **A tool that ignores its context is left behind** one second after its time is up, because Go cannot stop a goroutine from outside. The run goes on, but the tool may still be at work. Until it returns, Exclusive calls are refused, and if it is Exclusive itself, all calls are. They are refused rather than kept waiting, since that wait could last forever.
+- **Tools without a timeout get two minutes**, so that no tool can hang a run.
+- **Results are cut at 32 KB**, with a note that says how much is missing. Error messages are cut as well.
+
+### File tools
+
+- **`os.Root` keeps them inside the directory**, symbolic links included. Checking paths by hand leaves a gap between the check and the use.
+- **They open only regular files.** Opening a named pipe can wait forever, and a context cannot interrupt it.
+- **They stop at 28 KB**, below the cap on results, so that the note with the offset of the next page is never cut off.
+- `grep` skips `.git`, binary files and symbolic links, and says when files could not be read. It looks at the first megabyte of each line.
+
 ## Driver
 
 - `provider.Collect` assembles a stream into a reply. On failure it returns nothing at all, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.
 - Unknown tools, invalid input and errors from tools become results marked `IsError`, which gives the model a chance to correct itself.
 - After cancellation no further tools start. The calls that did not run get `IsError` results, and `Run` returns the context's error.
 - `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`.
+- Calls to an observer never overlap, even while tools run in parallel.
 - An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.
