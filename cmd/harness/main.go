@@ -41,6 +41,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	dir := flags.String("root", ".", "directory the agent can read; what it reads is sent to the model")
 	maxTurns := flags.Int("max-turns", 20, "most model calls to make, 0 for no limit")
 	maxTokens := flags.Int("max-tokens", 0, "most tokens per reply, thinking included, 0 for the default")
+	maxInput := flags.Int64("max-input-tokens", 0, "most input tokens for the run, cached ones included, 0 for no limit")
+	maxOutput := flags.Int64("max-output-tokens", 0, "most output tokens for the run, 0 for no limit")
+	maxCalls := flags.Int("max-tool-calls", 0, "most tool calls to run, 0 for no limit")
+	timeout := flags.Duration("timeout", 0, "most time for the run, such as 5m, 0 for no limit")
+	compactAt := flags.Int64("compact-at", 150_000, "shorten the conversation when it is over this many tokens, 0 for never")
+	keepTurns := flags.Int("keep-turns", 3, "latest turns that shortening leaves alone, at least 1")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: harness [flags] prompt")
 		fmt.Fprintln(stderr, "\nNeeds an API key in ANTHROPIC_API_KEY. ANTHROPIC_BASE_URL selects another server.\n\nFlags:")
@@ -78,7 +84,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return 1
 	}
 
-	cfg := core.Config{Model: *model, System: *system, MaxTurns: *maxTurns, MaxTokens: *maxTokens}
+	if *timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
+	cfg := core.Config{
+		Model: *model, System: *system, MaxTokens: *maxTokens,
+		MaxTurns: *maxTurns, MaxInputTokens: *maxInput, MaxOutputTokens: *maxOutput, MaxToolCalls: *maxCalls,
+		CompactAt: *compactAt, KeepTurns: *keepTurns,
+	}
 	out := &printer{stdout: stdout, stderr: stderr}
 	res, err := agent.Run(ctx, cfg, anthropic.New(key, opts...), tools, prompt, agent.WithObserver(out))
 	out.endLine()
@@ -109,6 +124,13 @@ func (p *printer) OnEvent(ev agent.Event) {
 		p.endLine()
 		fmt.Fprintf(p.stderr, "harness: attempt %d failed, starting the reply over in %v: %q\n",
 			ev.Attempt, ev.Wait.Round(time.Millisecond), ev.Err)
+	case agent.Compaction:
+		p.endLine()
+		if ev.Summary == "" {
+			fmt.Fprintln(p.stderr, "harness: the conversation is long, but the model gave no usable summary of it")
+		} else {
+			fmt.Fprintln(p.stderr, "harness: replaced the older part of the conversation by a summary")
+		}
 	case agent.ToolStart:
 		p.endLine()
 		// Quoted, so that input cannot carry control codes to the terminal.

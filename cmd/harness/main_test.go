@@ -123,6 +123,24 @@ func TestRun(t *testing.T) {
 		},
 		"cut off":    {args: []string{"x"}, replies: []string{head + text("It is") + end("max_tokens")}, stdout: "It is\n", stderr: "cut off"},
 		"turn limit": {args: []string{"-max-turns", "1", "x"}, replies: []string{head + call(`{"path":"note"}`) + end("tool_use")}, code: 1, stderr: "turn limit"},
+		"budget": {
+			args:    []string{"-max-input-tokens", "1", "x"},
+			replies: []string{head + call(`{"path":"note"}`) + end("tool_use")},
+			code:    1,
+			stderr:  "budget used up after 1 input tokens, 0 output tokens and 1 tool calls",
+		},
+		"timeout": {args: []string{"-timeout", "1ns", "x"}, code: 1, stderr: "deadline exceeded"},
+		"summary": {
+			args: []string{"-compact-at", "10", "-keep-turns", "1", "x"},
+			replies: []string{
+				head + call(`{"path":"note"}`) + end("tool_use"),
+				strings.Replace(head, ":1}", ":11}", 1) + call(`{"path":"note"}`) + end("tool_use"),
+				head + text("the gist") + end("end_turn"),
+				head + text("Done.") + end("end_turn"),
+			},
+			stdout: "Done.\n",
+			stderr: "by a summary",
+		},
 		"retry": {
 			args:    []string{"x"},
 			replies: []string{head + text("It is"), head + text("It is done.") + end("end_turn")},
