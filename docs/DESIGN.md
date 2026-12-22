@@ -25,9 +25,47 @@ A reply without tool calls ends the run as `completed`, even when `max_tokens` c
 ### Fields added for compaction
 
 - `State.ContextTokens` holds the prompt size of the last model call. Compaction has to wait until no calls are pending, and by then only the running total in `Usage` would be left.
+- `State.Compacting` says that a summary is due. Without it, `Next` could not refuse a summary nobody asked for.
 - `Compacted.Usage` holds the cost of the summarizing call, so that it counts towards the budgets.
+- `ModelResult.Wasted` holds the usage of failed attempts. It is kept apart from `Usage`, which also gives the size of the context.
 
-The budget and compaction settings in `Config` are defined but have no effect yet.
+## Budgets
+
+- **Limits are checked before each model call**, once all results are in. A token limit can therefore be passed by one turn, because nobody knows what a call will cost before it is made. The attempts of a turn count as part of it.
+- **The input limit counts all prompt tokens**, whether or not they came from the cache. With caching on, `Input` alone is only a small part of them.
+- **The tool call limit is never passed.** A reply that asks for more calls than are left gets none of them run, and the run ends. A model that has used exactly its last call can still answer.
+- **An answer is an answer.** A reply without tool calls ends the run as `completed`, even if it went over a limit.
+- **Summaries are not turns**, but their tokens count.
+- **Time is limited by the context**, and running out of it returns the context's error.
+
+## Compaction
+
+It starts when the prompt of the last model call, cached tokens included, was larger than `CompactAt`. Then there are two steps:
+
+1. Tool results older than the last `KeepTurns` turns are replaced by `[cleared: N bytes]`. This needs no model call.
+2. If that is not enough, the model is asked to summarize everything before those turns.
+
+The details:
+
+- **Calls and results stay paired.** Compaction only happens when no calls are pending, and only cuts between turns. A turn is a reply with the results of its calls.
+- **At least one turn is always kept**, even when `KeepTurns` is zero. The model has not seen the results in the newest turn yet.
+- **The prompt is kept word for word**, in front of the summary and in the same user message. Otherwise the task itself would depend on summaries of summaries.
+- **Whether clearing was enough is an estimate**, at four bytes per token. The next model call reports the real size, so a wrong estimate is made up for one turn later.
+- **Results under 100 bytes are not cleared.** It would save nothing, and a note could be cleared in turn.
+- **The summary is made from the uncleared results.** Those that just became old enough to clear are still there to draw on.
+- **The old turns are sent to be summarized as text**, not as messages. Real tool calls would need the tools to be offered as well, and the model might call one.
+- **A blank or cut-off summary is not used.** The run goes on with the conversation as it is, and asks again after the next turn. If the summarizing call itself fails, the run fails like it does for any other call.
+- **`Result.Messages` is the full transcript**, not the shortened conversation that the model sees.
+
+Known gaps:
+
+- When the kept turns alone are larger than `CompactAt`, every turn asks for a new summary.
+- Only the last call's prompt is measured. A turn with very large results can go over the model's context window before compaction gets to act.
+- A provider that reports no usage never triggers compaction or a token limit.
+
+## Property tests
+
+`TestPropCoreInvariants` plays random runs with random limits, and checks after every step that calls and results are paired, that kept turns are whole, that older ones lost nothing but the text of results, and that every limit has room when a model call is due. It also fails if no run gets as far as clearing, a second summary, or one of the limits. `TestPropDeterministic` repeats every step, from the same state and from a stored copy, and compares the JSON.
 
 ## Stored form
 
@@ -84,16 +122,16 @@ State is stored as JSON, so what goes in has to come out the same.
 
 Known gaps:
 
-- Tokens used by failed attempts are not counted, because `provider.Collect` returns nothing on failure.
+- Tokens of a failed attempt are counted only as far as the provider reported them before the failure.
 - A stream that goes quiet while its connection stays up is not a failure, so nothing is retried. Only the context limits that wait.
 - A 429 for a used-up spending limit looks like any other 429, so it takes five attempts to fail.
 
 ## Driver
 
-- `provider.Collect` assembles a stream into a reply. On failure it returns nothing at all, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.
+- `provider.Collect` assembles a stream into a reply. On failure it returns nothing but the usage so far, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.
 - Unknown tools, invalid input and errors from tools become results marked `IsError`, which gives the model a chance to correct itself.
 - After cancellation no further tools start. The calls that did not run get `IsError` results, and `Run` returns the context's error.
-- `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`.
+- `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`, and any other limit `ErrBudget`.
 - Calls to an observer never overlap, even while tools run in parallel.
 - An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript, and a `Retry` event says that the reply starts over. The CLI cannot take back what it has printed, and holding text back until the reply is complete would defeat streaming.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.

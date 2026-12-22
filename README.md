@@ -2,7 +2,7 @@
 
 A provider-agnostic agent loop in Go, written from scratch: no agent framework and no LLM SDK.
 
-**Status:** early. The loop streams replies from the Anthropic Messages API and runs tools, in parallel where that is safe, and repeats model calls that fail for a passing reason. Budgets and context compaction are not there yet.
+**Status:** early. The loop streams replies from the Anthropic Messages API, runs tools (in parallel where that is safe), repeats model calls that fail for a passing reason, stops at its budgets, and shortens the conversation when it gets long. Anthropic is the only provider so far.
 
 ## How it fits together
 
@@ -30,6 +30,16 @@ go run ./cmd/harness -root . "How does the agent decide which tools run in paral
 
 The answer is printed as it arrives. If a reply breaks off, a note on standard error says so and the reply starts over, which leaves the first part of it on the screen. The agent can read the files below `-root` but not change them, and what it reads is sent to the model. That includes hidden and gitignored files, such as `.env`.
 
+## Limits
+
+A run can be limited in turns, input tokens, output tokens, tool calls and time. The first model call is always made, and tokens are counted after each one, so a run can go over a token limit by one turn. Tokens of failed attempts and of summaries count too.
+
+```bash
+go run ./cmd/harness -max-input-tokens 200000 -max-output-tokens 20000 -max-tool-calls 30 -timeout 5m "..."
+```
+
+When the context passes `-compact-at` tokens, old tool results are replaced by a note of their size. If that is not enough, the model summarizes everything but the original prompt and the latest `-keep-turns` turns.
+
 ## Tools
 
 ```go
@@ -50,7 +60,7 @@ The input schema comes from the struct, and input that does not match it never r
 Needs Go 1.25 or later, and [golangci-lint](https://golangci-lint.run) for linting.
 
 ```bash
-make test
+make test   # includes 1,000 random runs of the core, checked after every step
 make fuzz   # the SSE parser, for 30 seconds
 make lint
 ```
