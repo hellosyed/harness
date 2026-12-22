@@ -107,7 +107,13 @@ type apiError struct {
 }
 
 func readError(resp *http.Response) error {
-	e := &Error{Status: resp.StatusCode, Type: "unknown_error", Message: http.StatusText(resp.StatusCode)}
+	e := &Error{
+		Status:  resp.StatusCode,
+		Type:    "unknown_error",
+		Message: http.StatusText(resp.StatusCode),
+		final:   resp.Header.Get("X-Should-Retry") == "false",
+		wait:    retryAfter(resp.Header),
+	}
 	var body struct {
 		Error apiError `json:"error"`
 	}

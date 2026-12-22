@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/syedshariq-a/harness/provider"
 	"github.com/syedshariq-a/harness/provider/anthropic"
@@ -214,6 +215,38 @@ func TestHTTPErrors(t *testing.T) {
 			if strings.HasPrefix(body, "{") && (apiErr.Type != "some_error" || apiErr.Message != "why") {
 				t.Errorf("%d: got %+v", status, apiErr)
 			}
+		}
+	}
+}
+
+func TestRetryHeaders(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status      int
+		after       string
+		shouldRetry string
+		wait        time.Duration
+		retryable   bool
+	}{
+		"seconds":        {status: 429, after: "42", wait: 42 * time.Second, retryable: true},
+		"none":           {status: 429, retryable: true},
+		"negative":       {status: 429, after: "-1", retryable: true},
+		"date":           {status: 429, after: "Wed, 21 Oct 2026 07:28:00 GMT", retryable: true},
+		"overflow":       {status: 429, after: "9223372036854775807", retryable: true},
+		"asked not to":   {status: 500, shouldRetry: "false"},
+		"no use in that": {status: 400, shouldRetry: "true"},
+	} {
+		_, err := collect(t.Context(), serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			if tc.after != "" {
+				w.Header().Set("Retry-After", tc.after)
+			}
+			if tc.shouldRetry != "" {
+				w.Header().Set("X-Should-Retry", tc.shouldRetry)
+			}
+			w.WriteHeader(tc.status)
+		}))
+		var apiErr *anthropic.Error
+		if !errors.As(err, &apiErr) || apiErr.RetryAfter() != tc.wait || errors.Is(err, provider.ErrRetryable) != tc.retryable {
+			t.Errorf("%s: got error %v, wait %v", name, err, apiErr.RetryAfter())
 		}
 	}
 }
