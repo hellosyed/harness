@@ -65,6 +65,7 @@ func TestEchoRun(t *testing.T) {
 		},
 		Usage:  provider.Usage{Input: 24, Output: 3},
 		Reason: core.Completed,
+		Stop:   provider.StopEndTurn,
 	}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("got  %+v\nwant %+v", res, want)
@@ -190,5 +191,45 @@ func TestModelErrorEndsRun(t *testing.T) {
 	}
 	if len(res.Messages) != 3 || res.Reason != "" {
 		t.Errorf("got %+v", res)
+	}
+}
+
+func TestObserver(t *testing.T) {
+	first := fake.Call(echoCall("1", "hi"), provider.ToolCall{ID: "2", Name: "nope"})
+	first.Parts = append([]provider.Part{provider.Text{Text: "let me see what echo says"}}, first.Parts...)
+	model := fake.New(first, fake.Say("it says hi"))
+
+	var got []string
+	chunks := 0
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}), "go",
+		WithObserver(ObserverFunc(func(ev Event) {
+			switch ev := ev.(type) {
+			case TextDelta:
+				chunks++
+				if n := len(got); n > 0 && strings.HasPrefix(got[n-1], "text:") {
+					got[n-1] += ev.Text
+					return
+				}
+				got = append(got, "text:"+ev.Text)
+			case ToolStart:
+				got = append(got, "start:"+ev.Call.ID)
+			case ToolEnd:
+				got = append(got, fmt.Sprintf("end:%s:%v", ev.Result.CallID, ev.Result.IsError))
+			}
+		})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"text:let me see what echo says", "start:1", "end:1:false", "start:2", "end:2:true", "text:it says hi",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if chunks <= 2 {
+		t.Errorf("text came in %d chunks, not as it arrived", chunks)
+	}
+	if res.Stop != provider.StopEndTurn {
+		t.Errorf("stop is %q", res.Stop)
 	}
 }

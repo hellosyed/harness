@@ -23,6 +23,7 @@ type Result struct {
 	Messages []provider.Message
 	Usage    provider.Usage
 	Reason   core.DoneReason
+	Stop     provider.StopReason // of the last reply, max_tokens if it was cut off
 }
 
 // Option changes how Run behaves.
@@ -30,6 +31,12 @@ type Option func(*options)
 
 type options struct {
 	onEffect func(core.Effect)
+	observer Observer
+}
+
+// WithObserver reports the progress of the run to obs.
+func WithObserver(obs Observer) Option {
+	return func(o *options) { o.observer = obs }
 }
 
 // Run carries out a whole run, from the prompt to the model's final answer. The
@@ -38,7 +45,7 @@ type options struct {
 // A run stopped by a limit returns an error that errors.Is can match. The
 // Result is never nil, even with an error.
 func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.Registry, prompt string, opts ...Option) (*Result, error) {
-	var o options
+	o := options{observer: ObserverFunc(func(Event) {})}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -47,11 +54,15 @@ func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.
 	var (
 		state core.State
 		input core.Input = core.Start{Prompt: prompt}
+		stop  provider.StopReason
 	)
+	result := func() *Result {
+		return &Result{Messages: state.Messages, Usage: state.Usage, Stop: stop}
+	}
 	for {
 		next, effect, err := core.Next(cfg, state, input)
 		if err != nil {
-			return result(state), err
+			return result(), err
 		}
 		state = next
 		if o.onEffect != nil {
@@ -60,36 +71,33 @@ func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.
 
 		switch effect := effect.(type) {
 		case core.CallModel:
-			reply, err := callModel(ctx, p, effect.Request)
+			reply, err := callModel(ctx, p, effect.Request, o.observer)
 			if err != nil {
-				return result(state), fmt.Errorf("agent: model call %d: %w", state.Turn+1, err)
+				return result(), fmt.Errorf("agent: model call %d: %w", state.Turn+1, err)
 			}
+			stop = reply.Stop
 			input = core.ModelResult{Message: reply.Message, Usage: reply.Usage, Stop: reply.Stop}
 		case core.RunTools:
-			input = core.ToolResults{Results: runTools(ctx, tools, effect.Calls)}
+			input = core.ToolResults{Results: runTools(ctx, tools, effect.Calls, o.observer)}
 		case core.Done:
 			// Cancelling during the last allowed turn also reaches the limit,
 			// but the cancellation is what ended the run.
 			if err := ctx.Err(); err != nil && effect.Reason != core.Completed {
-				return result(state), fmt.Errorf("agent: %w", err)
+				return result(), fmt.Errorf("agent: %w", err)
 			}
-			res := result(state)
+			res := result()
 			res.Final, res.Reason = effect.Final, effect.Reason
 			if effect.Reason == core.MaxTurns {
 				return res, ErrMaxTurns
 			}
 			return res, nil
 		default:
-			return result(state), fmt.Errorf("agent: cannot carry out %T", effect)
+			return result(), fmt.Errorf("agent: cannot carry out %T", effect)
 		}
 	}
 }
 
-func result(s core.State) *Result {
-	return &Result{Messages: s.Messages, Usage: s.Usage}
-}
-
-func callModel(ctx context.Context, p provider.Provider, req provider.Request) (provider.Reply, error) {
+func callModel(ctx context.Context, p provider.Provider, req provider.Request, obs Observer) (provider.Reply, error) {
 	if err := ctx.Err(); err != nil {
 		return provider.Reply{}, err
 	}
@@ -98,13 +106,14 @@ func callModel(ctx context.Context, p provider.Provider, req provider.Request) (
 		return provider.Reply{}, err
 	}
 	defer func() { _ = stream.Close() }()
-	return provider.Collect(stream)
+	return provider.Collect(observedStream{stream, obs})
 }
 
 // runTools runs the calls one at a time and gives each exactly one result.
-func runTools(ctx context.Context, tools *tool.Registry, calls []provider.ToolCall) []provider.ToolResult {
+func runTools(ctx context.Context, tools *tool.Registry, calls []provider.ToolCall, obs Observer) []provider.ToolResult {
 	results := make([]provider.ToolResult, len(calls))
 	for i, call := range calls {
+		obs.OnEvent(ToolStart{Call: call})
 		res, err := runTool(ctx, tools, call)
 		if err != nil {
 			res = tool.Result{Content: err.Error(), IsError: true}
@@ -115,6 +124,7 @@ func runTools(ctx context.Context, tools *tool.Registry, calls []provider.ToolCa
 			Content: strings.ToValidUTF8(res.Content, "\uFFFD"),
 			IsError: res.IsError,
 		}
+		obs.OnEvent(ToolEnd{Call: call, Result: results[i]})
 	}
 	return results
 }

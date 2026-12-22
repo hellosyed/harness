@@ -1,0 +1,47 @@
+package agent
+
+import "github.com/syedshariq-a/harness/provider"
+
+// Observer watches a run. Run calls it while the run waits, so OnEvent should
+// return quickly.
+type Observer interface{ OnEvent(ev Event) }
+
+// ObserverFunc is a function used as an Observer.
+type ObserverFunc func(Event)
+
+// OnEvent implements Observer.
+func (f ObserverFunc) OnEvent(ev Event) { f(ev) }
+
+// Event is one of TextDelta, ToolStart or ToolEnd.
+type Event interface{ isEvent() }
+
+// TextDelta is a piece of the model's text, sent as it arrives. If the reply
+// fails later on, its text is not part of the transcript.
+type TextDelta struct{ Text string }
+
+// ToolStart reports that a tool call is about to run.
+type ToolStart struct{ Call provider.ToolCall }
+
+// ToolEnd reports the outcome of a tool call.
+type ToolEnd struct {
+	Call   provider.ToolCall
+	Result provider.ToolResult
+}
+
+func (TextDelta) isEvent() {}
+func (ToolStart) isEvent() {}
+func (ToolEnd) isEvent()   {}
+
+// observedStream reports text to an observer on its way through.
+type observedStream struct {
+	provider.Stream
+	observer Observer
+}
+
+func (s observedStream) Next() (provider.Event, error) {
+	ev, err := s.Stream.Next()
+	if text, ok := ev.(provider.TextDelta); ok && err == nil {
+		s.observer.OnEvent(TextDelta(text))
+	}
+	return ev, err
+}
