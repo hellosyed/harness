@@ -27,7 +27,7 @@ export ANTHROPIC_API_KEY=...
 go run ./cmd/harness -root . "How does the agent decide which tools run in parallel?"
 ```
 
-The answer is printed as it arrives. The agent can read the files below `-root` but not change them, and what it reads is sent to the model.
+The answer is printed as it arrives. The agent can read the files below `-root` but not change them, and what it reads is sent to the model. That includes hidden and gitignored files, such as `.env`.
 
 ## Tools
 
