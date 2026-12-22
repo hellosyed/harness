@@ -9,6 +9,7 @@ import (
 
 	"github.com/syedshariq-a/harness/agent/core"
 	"github.com/syedshariq-a/harness/provider"
+	"github.com/syedshariq-a/harness/retry"
 	"github.com/syedshariq-a/harness/tool"
 )
 
@@ -32,6 +33,8 @@ type options struct {
 	onEffect  func(core.Effect)
 	observer  Observer
 	outputCap int
+	retry     retry.Policy
+	clock     retry.Clock
 }
 
 // DefaultOutputCap is the most bytes of a tool result that the model gets to
@@ -44,6 +47,16 @@ func WithOutputCap(n int) Option {
 	return func(o *options) { o.outputCap = n }
 }
 
+// WithRetry changes how often failed model calls are repeated.
+func WithRetry(p retry.Policy) Option {
+	return func(o *options) { o.retry = p }
+}
+
+// WithClock replaces the clock that times the waits between attempts.
+func WithClock(c retry.Clock) Option {
+	return func(o *options) { o.clock = c }
+}
+
 // WithObserver reports the progress of the run to obs.
 func WithObserver(obs Observer) Option {
 	return func(o *options) { o.observer = obs }
@@ -52,10 +65,11 @@ func WithObserver(obs Observer) Option {
 // Run carries out a whole run, from the prompt to the model's final answer. The
 // tools offered to the model are those in the registry; cfg.Tools is ignored.
 //
-// A run stopped by a limit returns an error that errors.Is can match. The
+// Model calls that fail for a reason that may go away are repeated, see
+// WithRetry. A run stopped by a limit returns an error that errors.Is can match. The
 // Result is never nil, even with an error.
 func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.Registry, prompt string, opts ...Option) (*Result, error) {
-	o := options{observer: ObserverFunc(func(Event) {}), outputCap: DefaultOutputCap}
+	o := options{observer: ObserverFunc(func(Event) {}), outputCap: DefaultOutputCap, clock: retry.RealClock{}}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -83,7 +97,11 @@ func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.
 
 		switch effect := effect.(type) {
 		case core.CallModel:
-			reply, err := callModel(ctx, p, effect.Request, o.observer)
+			// An attempt covers the whole reply, so one that fails halfway
+			// leaves nothing behind.
+			reply, err := retry.Do(ctx, o.retry, o.clock,
+				func(f retry.Failure) { o.observer.OnEvent(Retry(f)) },
+				func() (provider.Reply, error) { return callModel(ctx, p, effect.Request, o.observer) })
 			if err != nil {
 				return result(), fmt.Errorf("agent: model call %d: %w", state.Turn+1, err)
 			}

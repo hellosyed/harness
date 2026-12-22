@@ -2,6 +2,7 @@ package agent
 
 import (
 	"sync"
+	"time"
 
 	"github.com/syedshariq-a/harness/provider"
 )
@@ -16,12 +17,20 @@ type ObserverFunc func(Event)
 // OnEvent implements Observer.
 func (f ObserverFunc) OnEvent(ev Event) { f(ev) }
 
-// Event is one of TextDelta, ToolStart or ToolEnd.
+// Event is one of TextDelta, Retry, ToolStart or ToolEnd.
 type Event interface{ isEvent() }
 
 // TextDelta is a piece of the model's text, sent as it arrives. If the reply
 // fails later on, its text is not part of the transcript.
 type TextDelta struct{ Text string }
+
+// Retry reports that a model call failed and will be repeated after a wait. The
+// reply starts over, so text received since the call began no longer counts.
+type Retry struct {
+	Attempt int // the one that failed, counted from 1
+	Err     error
+	Wait    time.Duration
+}
 
 // ToolStart reports that a tool call is about to run.
 type ToolStart struct{ Call provider.ToolCall }
@@ -33,6 +42,7 @@ type ToolEnd struct {
 }
 
 func (TextDelta) isEvent() {}
+func (Retry) isEvent()     {}
 func (ToolStart) isEvent() {}
 func (ToolEnd) isEvent()   {}
 
