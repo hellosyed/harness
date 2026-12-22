@@ -1,5 +1,6 @@
-// Command harness runs an agent in the terminal. The answer goes to standard
-// output as it arrives; tool calls and warnings go to standard error.
+// Command harness answers questions about the files in a directory. It can read
+// them but not change them. The answer goes to standard output as it arrives;
+// tool calls and warnings go to standard error.
 package main
 
 import (
@@ -21,6 +22,9 @@ import (
 	"github.com/syedshariq-a/harness/tool/builtin"
 )
 
+const defaultSystem = "You answer questions about the files in a directory, which your tools can read but not change. " +
+	"Look things up instead of guessing, and name the files your answer is based on."
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv)
@@ -32,7 +36,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	model := flags.String("model", "claude-opus-5-6", "model to use")
-	system := flags.String("system", "", "system prompt")
+	system := flags.String("system", defaultSystem, "system prompt")
+	dir := flags.String("root", ".", "directory the agent can read; what it reads is sent to the model")
 	maxTurns := flags.Int("max-turns", 20, "most model calls to make, 0 for no limit")
 	maxTokens := flags.Int("max-tokens", 0, "most tokens per reply, thinking included, 0 for the default")
 	flags.Usage = func() {
@@ -60,7 +65,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	if url := getenv("ANTHROPIC_BASE_URL"); url != "" {
 		opts = append(opts, anthropic.WithBaseURL(url))
 	}
-	tools, err := tool.NewRegistry(builtin.Echo())
+	files, err := builtin.OpenFiles(*dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "harness:", err)
+		return 1
+	}
+	defer func() { _ = files.Close() }()
+	tools, err := tool.NewRegistry(files.Tools()...)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness:", err)
 		return 1
@@ -99,7 +110,8 @@ func (p *printer) OnEvent(ev agent.Event) {
 		fmt.Fprintf(p.stderr, "[%s] %q\n", ev.Call.Name, ev.Call.Input)
 	case agent.ToolEnd:
 		if ev.Result.IsError {
-			fmt.Fprintf(p.stderr, "[%s] failed: %q\n", ev.Call.Name, ev.Result.Content)
+			// Calls can run in parallel, so the input says which one failed.
+			fmt.Fprintf(p.stderr, "[%s] %q failed: %q\n", ev.Call.Name, ev.Call.Input, ev.Result.Content)
 		}
 	}
 }

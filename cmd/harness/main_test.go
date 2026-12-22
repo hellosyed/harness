@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func text(s string) string {
 }
 
 func call(input string) string {
-	return "event: content_block_start\ndata: {\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"echo\"}}\n\n" +
+	return "event: content_block_start\ndata: {\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"read_file\"}}\n\n" +
 		fmt.Sprintf("event: content_block_delta\ndata: {\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":%q}}\n\n", input)
 }
 
@@ -95,6 +97,11 @@ func TestTextIsPrintedAsItArrives(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 	for name, tc := range map[string]struct {
 		args    []string
 		replies []string
@@ -104,19 +111,20 @@ func TestRun(t *testing.T) {
 	}{
 		"tool call": {
 			args:    []string{"say", "hi"},
-			replies: []string{head + text("Let me see.") + call(`{"text":"hi"}`) + end("tool_use"), head + text("It said hi.\n") + end("end_turn")},
+			replies: []string{head + text("Let me see.") + call(`{"path":"note"}`) + end("tool_use"), head + text("It said hi.\n") + end("end_turn")},
 			stdout:  "Let me see.\nIt said hi.\n",
-			stderr:  `[echo] "{\"text\":\"hi\"}"`,
+			stderr:  `[read_file] "{\"path\":\"note\"}"` + "\n",
 		},
 		"failed tool call": {
 			args:    []string{"x"},
-			replies: []string{head + call(`{}`) + end("tool_use"), head + text("Sorry.") + end("end_turn")},
+			replies: []string{head + call(`{"path":"../x"}`) + end("tool_use"), head + text("Sorry.") + end("end_turn")},
 			stdout:  "Sorry.\n",
-			stderr:  "[echo] failed: ",
+			stderr:  `[read_file] "{\"path\":\"../x\"}" failed: "../x is outside`,
 		},
 		"cut off":     {args: []string{"x"}, replies: []string{head + text("It is") + end("max_tokens")}, stdout: "It is\n", stderr: "cut off"},
-		"turn limit":  {args: []string{"-max-turns", "1", "x"}, replies: []string{head + call(`{"text":"a"}`) + end("tool_use")}, code: 1, stderr: "turn limit"},
+		"turn limit":  {args: []string{"-max-turns", "1", "x"}, replies: []string{head + call(`{"path":"note"}`) + end("tool_use")}, code: 1, stderr: "turn limit"},
 		"API error":   {args: []string{"x"}, code: 1, stderr: "HTTP 400"},
+		"wrong root":  {args: []string{"-root", "nope", "x"}, code: 1, stderr: "nope"},
 		"no prompt":   {code: 2, stderr: "Usage:"},
 		"wrong flag":  {args: []string{"-nope"}, code: 2, stderr: "-nope"},
 		"asked usage": {args: []string{"-h"}, stderr: "Usage:"},
