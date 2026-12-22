@@ -152,6 +152,13 @@ func TestToolOutputIsStorable(t *testing.T) {
 }
 
 func TestCancelDuringTools(t *testing.T) {
+	t.Run("no limit", func(t *testing.T) { testCancelDuringTools(t, 0) })
+	// The turn limit is reached at the same moment, but must not hide the cause.
+	t.Run("last turn", func(t *testing.T) { testCancelDuringTools(t, 1) })
+}
+
+func testCancelDuringTools(t *testing.T, maxTurns int) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stop := funcTool(func(context.Context) (tool.Result, error) {
@@ -159,7 +166,7 @@ func TestCancelDuringTools(t *testing.T) {
 		return tool.Result{Content: "ran"}, nil
 	})
 	model := fake.Forever(fake.Call(provider.ToolCall{ID: "1", Name: "func"}, echoCall("2", "never")))
-	res, err := Run(ctx, core.Config{}, model, registry(t, stop, builtin.Echo{}), "go")
+	res, err := Run(ctx, core.Config{MaxTurns: maxTurns}, model, registry(t, stop, builtin.Echo{}), "go")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("got error %v", err)
 	}

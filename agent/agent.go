@@ -68,6 +68,11 @@ func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.
 		case core.RunTools:
 			input = core.ToolResults{Results: runTools(ctx, tools, effect.Calls)}
 		case core.Done:
+			// Cancelling during the last allowed turn also reaches the limit,
+			// but the cancellation is what ended the run.
+			if err := ctx.Err(); err != nil && effect.Reason != core.Completed {
+				return result(state), fmt.Errorf("agent: %w", err)
+			}
 			res := result(state)
 			res.Final, res.Reason = effect.Final, effect.Reason
 			if effect.Reason == core.MaxTurns {
