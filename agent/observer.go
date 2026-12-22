@@ -42,8 +42,8 @@ type ToolEnd struct {
 }
 
 // Compaction reports that Summary took the place of the older part of the
-// conversation. When Summary is empty the model gave no usable one, and the
-// conversation stayed as it was. Clearing old tool results is not reported.
+// conversation. When Summary is empty the model gave no usable one, and no
+// messages were replaced. Clearing old tool results is not reported.
 type Compaction struct{ Summary string }
 
 func (TextDelta) isEvent()  {}

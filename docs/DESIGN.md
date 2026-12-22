@@ -54,7 +54,7 @@ The details:
 - **Results under 100 bytes are not cleared.** It would save nothing, and a note could be cleared in turn.
 - **The summary is made from the uncleared results.** Those that just became old enough to clear are still there to draw on.
 - **The old turns are sent to be summarized as text**, not as messages. Real tool calls would need the tools to be offered as well, and the model might call one.
-- **A blank or cut-off summary is not used.** The run goes on with the conversation as it is, and asks again after the next turn. If the summarizing call itself fails, the run fails like it does for any other call.
+- **A blank or cut-off summary is not used.** The run goes on without replacing any messages, and asks again after the next turn. Results that were cleared stay cleared, so a later summary cannot draw on them. If the summarizing call itself fails, the run fails like it does for any other call.
 - **`Result.Messages` is the full transcript**, not the shortened conversation that the model sees.
 
 Known gaps:

@@ -73,8 +73,8 @@ type ToolResults struct {
 	Results []provider.ToolResult `json:"results"`
 }
 
-// Compacted answers Compact. If the summary is blank, the run goes on with the
-// conversation as it is.
+// Compacted answers Compact. If the summary is blank, it replaces nothing and
+// the run goes on, but tool results that were cleared stay cleared.
 type Compacted struct {
 	Summary string         `json:"summary"`
 	Usage   provider.Usage `json:"usage"`
