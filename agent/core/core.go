@@ -15,15 +15,17 @@ type Config struct {
 	System    string              `json:"system"`
 	Tools     []provider.ToolSpec `json:"tools"`
 	MaxTokens int                 `json:"max_tokens"` // per model call; zero leaves it to the provider
-	MaxTurns  int                 `json:"max_turns"`
+
+	// Limits on the whole run. Input tokens include those from the prompt cache.
+	MaxTurns        int   `json:"max_turns"`
+	MaxInputTokens  int64 `json:"max_input_tokens"`
+	MaxOutputTokens int64 `json:"max_output_tokens"`
+	MaxToolCalls    int   `json:"max_tool_calls"`
 
 	// The settings below are part of the contract but do nothing yet.
 
-	MaxInputTokens  int64 `json:"max_input_tokens"` // whole run
-	MaxOutputTokens int64 `json:"max_output_tokens"`
-	MaxToolCalls    int   `json:"max_tool_calls"`
-	CompactAt       int64 `json:"compact_at"` // context size that triggers compaction
-	KeepTurns       int   `json:"keep_turns"` // turns kept raw after summarizing
+	CompactAt int64 `json:"compact_at"`
+	KeepTurns int   `json:"keep_turns"`
 }
 
 // State is everything a run has to remember. The zero value is a run that has
@@ -55,6 +57,10 @@ type ModelResult struct {
 	Message provider.Message    `json:"message"`
 	Usage   provider.Usage      `json:"usage"`
 	Stop    provider.StopReason `json:"stop"`
+
+	// Wasted is the usage of failed attempts at this call. It counts towards
+	// the limits, but says nothing about the size of the context.
+	Wasted provider.Usage `json:"wasted"`
 }
 
 // ToolResults answers RunTools, with one result per call in the same order.

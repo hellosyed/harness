@@ -56,7 +56,8 @@ func start(cfg Config, s State, in Start) (State, Effect, error) {
 		Role:  provider.RoleUser,
 		Parts: []provider.Part{provider.Text{Text: in.Prompt}},
 	}}
-	return s, callModel(cfg, s), nil
+	s, effect := callModel(cfg, s)
+	return s, effect, nil
 }
 
 func modelResult(cfg Config, s State, in ModelResult) (State, Effect, error) {
@@ -72,7 +73,7 @@ func modelResult(cfg Config, s State, in ModelResult) (State, Effect, error) {
 
 	s.Messages = appendMessage(s.Messages, in.Message)
 	s.Turn++
-	s.Usage = s.Usage.Add(in.Usage)
+	s.Usage = s.Usage.Add(in.Usage).Add(in.Wasted)
 	s.ContextTokens = in.Usage.ContextTokens()
 
 	calls := in.Message.ToolCalls()
@@ -83,15 +84,14 @@ func modelResult(cfg Config, s State, in ModelResult) (State, Effect, error) {
 	if in.Stop != provider.StopToolUse {
 		// The reply was cut off, so the input of its calls may be incomplete.
 		// They must not run, but each still needs a result.
-		results := make([]provider.Part, len(calls))
-		for i, c := range calls {
-			results[i] = provider.ToolResult{
-				CallID:  c.ID,
-				Content: fmt.Sprintf("not run: the reply ended early (%s)", in.Stop),
-				IsError: true,
-			}
-		}
-		return answerCalls(cfg, s, results)
+		s = refuseCalls(s, calls, fmt.Sprintf("the reply ended early (%s)", in.Stop))
+		s, effect := nextCall(cfg, s)
+		return s, effect, nil
+	}
+	if cfg.MaxToolCalls > 0 && s.ToolCalls+len(calls) > cfg.MaxToolCalls {
+		s = refuseCalls(s, calls, "the limit on tool calls is reached")
+		s, effect := finish(s, Budget)
+		return s, effect, nil
 	}
 	s.ToolCalls += len(calls)
 	s.Pending = calls
@@ -137,25 +137,56 @@ func toolResults(cfg Config, s State, in ToolResults) (State, Effect, error) {
 	}
 
 	s.Pending = nil
-	return answerCalls(cfg, s, parts)
+	s = addResults(s, parts)
+	s, effect := nextCall(cfg, s)
+	return s, effect, nil
 }
 
-// answerCalls adds the results of the calls in the last message.
-func answerCalls(cfg Config, s State, results []provider.Part) (State, Effect, error) {
-	reply := s.Messages[len(s.Messages)-1]
+func addResults(s State, results []provider.Part) State {
 	s.Messages = appendMessage(s.Messages, provider.Message{Role: provider.RoleUser, Parts: results})
-
-	// The limit is checked here and not when the calls arrive, so that a run
-	// never ends with calls that have no results.
-	if cfg.MaxTurns > 0 && s.Turn >= cfg.MaxTurns {
-		s.Finished = true
-		return s, Done{Final: reply, Reason: MaxTurns}, nil
-	}
-	return s, callModel(cfg, s), nil
+	return s
 }
 
-func callModel(cfg Config, s State) Effect {
-	return CallModel{Request: provider.Request{
+// refuseCalls answers the calls without running them.
+func refuseCalls(s State, calls []provider.ToolCall, why string) State {
+	results := make([]provider.Part, len(calls))
+	for i, c := range calls {
+		results[i] = provider.ToolResult{CallID: c.ID, Content: "not run: " + why, IsError: true}
+	}
+	return addResults(s, results)
+}
+
+// nextCall goes on after a turn whose calls all have their results. Limits are
+// checked here and not when the reply arrives, so that a run never ends with
+// calls that have no results.
+func nextCall(cfg Config, s State) (State, Effect) {
+	if reason := limitReached(cfg, s); reason != "" {
+		return finish(s, reason)
+	}
+	return callModel(cfg, s)
+}
+
+// limitReached returns why no further model call may be made, if so.
+func limitReached(cfg Config, s State) DoneReason {
+	switch {
+	case cfg.MaxTurns > 0 && s.Turn >= cfg.MaxTurns:
+		return MaxTurns
+	case cfg.MaxInputTokens > 0 && s.Usage.ContextTokens() >= cfg.MaxInputTokens,
+		cfg.MaxOutputTokens > 0 && s.Usage.Output >= cfg.MaxOutputTokens:
+		return Budget
+	}
+	return ""
+}
+
+// finish ends a run on a limit. The last message then holds tool results, and
+// the one before it is the reply that asked for them.
+func finish(s State, reason DoneReason) (State, Effect) {
+	s.Finished = true
+	return s, Done{Final: s.Messages[len(s.Messages)-2], Reason: reason}
+}
+
+func callModel(cfg Config, s State) (State, Effect) {
+	return s, CallModel{Request: provider.Request{
 		Model:     cfg.Model,
 		System:    cfg.System,
 		Messages:  slices.Clone(s.Messages),
