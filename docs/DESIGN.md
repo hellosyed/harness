@@ -15,12 +15,12 @@ Tests also pin the imports of `provider` and `agent/core`, so I/O cannot creep i
 
 - **Every tool call gets exactly one result.** Results go back in one user message, in call order. `Next` refuses results that are missing, extra or out of order.
 - **`MaxTurns` counts model calls.** When the last allowed call asks for tools, they still run, and the run ends once the results are in. Ending sooner would leave calls without results, which providers reject if the transcript is ever continued.
-- **Tool calls decide the next step, not the stop reason.** A reply cut off by `max_tokens` can still contain calls.
-- **Zero means no limit**, for every limit in `Config`.
+- **Tools run only when the reply stopped with `tool_use`.** The input of a call in a reply that was cut off may be incomplete, even when it parses. Such calls get `IsError` results without being run, and the model is called again.
+- **Zero means no limit**, for every limit on the run. `MaxTokens` is per call, and zero leaves it to the provider adapter.
 - **An input that does not fit the state is an error** matching `ErrInvalidInput`, and the state comes back unchanged.
 - **Tool call ids must be unique within a reply.** Without that, results could not be matched to calls.
 
-A reply without tool calls ends the run as `completed`, even when `max_tokens` cut it short.
+A reply without tool calls ends the run as `completed`, even when `max_tokens` cut it short. `Result.Stop` holds the stop reason of the last reply, so a caller can tell.
 
 ### Fields added for compaction
 
@@ -37,10 +37,28 @@ State is stored as JSON, so what goes in has to come out the same.
 - Tool input and tool schemas are stored as JSON strings, not inlined. `encoding/json` refuses to inline malformed JSON, which a model can produce, and rewrites the whitespace and escapes of valid JSON.
 - JSON strings hold only valid UTF-8. The driver replaces invalid bytes in tool output before it reaches the state.
 
+## Streaming
+
+- **The SSE parser follows the WHATWG standard**, apart from the `id` and `retry` fields, which only matter for reconnecting. It hands over an event as soon as its blank line is complete, and never waits to see whether an LF follows a CR. An event may take up to 4 MB.
+- `FuzzSSEChunking` cuts streams into arbitrary chunks and compares the events with those of a second, simpler parser that sees the whole stream at once. Comparing the parser only with itself would miss mistakes that do not depend on the chunks.
+- **A reply is complete only after `message_stop`.** Anything less is `provider.ErrIncompleteStream`, even when a stop reason has arrived.
+- **Errors that may go away match `provider.ErrRetryable`**: HTTP 408, 409, 429 and 5xx, connection failures, streams that end early and `error` events in a stream. Cancellation by the caller does not match.
+- **Usage events are running totals.** The API leaves out counts that did not change, so the adapter merges them before passing them on.
+
+### The Anthropic adapter
+
+- **Deltas count only when they fit their block.** Server tools send `input_json_delta` just like client tools do, so the type of the delta alone is not enough. Unknown events, blocks and deltas are ignored.
+- **Stop reasons without a counterpart are errors**, so that a refusal does not pass for a completed run. `model_context_window_exceeded` becomes `max_tokens`, since both mean that the reply was cut off.
+- **Tool input that is not a JSON object is sent back wrapped in one.** The API refuses anything else, and the model needs to see what it wrote to correct it.
+- **Redirects are not followed**, because `net/http` would pass the API key on to the other host.
+- **Thinking blocks are dropped.** Current models always think, and the API accepts a conversation with all of its thinking blocks removed, but the model then loses its earlier reasoning after every tool call. Keeping them needs a new kind of message part.
+- `testdata/anthropic` was written by hand from the examples in the API documentation. It is not a recording.
+
 ## Driver
 
 - `provider.Collect` assembles a stream into a reply. On failure it returns nothing at all, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.
 - Unknown tools, invalid input and errors from tools become results marked `IsError`, which gives the model a chance to correct itself.
 - After cancellation no further tools start. The calls that did not run get `IsError` results, and `Run` returns the context's error.
 - `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`.
+- An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.
