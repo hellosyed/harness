@@ -1,0 +1,138 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	head = "event: message_start\ndata: {\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n"
+	tail = "event: message_stop\ndata: {}\n\n"
+)
+
+func text(s string) string {
+	return "event: content_block_start\ndata: {\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n" +
+		fmt.Sprintf("event: content_block_delta\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%q}}\n\n", s)
+}
+
+func call(input string) string {
+	return "event: content_block_start\ndata: {\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"echo\"}}\n\n" +
+		fmt.Sprintf("event: content_block_delta\ndata: {\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":%q}}\n\n", input)
+}
+
+func end(reason string) string {
+	return fmt.Sprintf("event: message_delta\ndata: {\"delta\":{\"stop_reason\":%q}}\n\n", reason) + tail
+}
+
+func env(url string) func(string) string {
+	return func(name string) string {
+		return map[string]string{"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": url}[name]
+	}
+}
+
+// serve answers each request with the next reply.
+func serve(t *testing.T, replies ...string) string {
+	t.Helper()
+	next := make(chan string, len(replies))
+	for _, r := range replies {
+		next <- r
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case reply := <-next:
+			_, _ = io.WriteString(w, reply)
+		default:
+			http.Error(w, "no replies left", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// The server holds back the end of its reply until the first words have been
+// printed, so this can only pass if text is printed as it arrives.
+func TestTextIsPrintedAsItArrives(t *testing.T) {
+	printed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, head+text("first"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-printed:
+			_, _ = io.WriteString(w, text(" second")+end("end_turn"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	r, w := io.Pipe()
+	var stderr bytes.Buffer
+	code := make(chan int, 1)
+	go func() {
+		code <- run(ctx, []string{"hi"}, w, &stderr, env(srv.URL))
+		_ = w.Close()
+	}()
+	first := make([]byte, len("first"))
+	if _, err := io.ReadFull(r, first); err != nil || string(first) != "first" {
+		t.Fatalf("read %q, %v", first, err)
+	}
+	close(printed)
+	rest, _ := io.ReadAll(r)
+	if string(rest) != " second\n" {
+		t.Errorf("then read %q", rest)
+	}
+	if c := <-code; c != 0 {
+		t.Errorf("exit code %d: %s", c, stderr.String())
+	}
+}
+
+func TestRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args    []string
+		replies []string
+		code    int
+		stdout  string
+		stderr  string // a part of it
+	}{
+		"tool call": {
+			args:    []string{"say", "hi"},
+			replies: []string{head + text("Let me see.") + call(`{"text":"hi"}`) + end("tool_use"), head + text("It said hi.\n") + end("end_turn")},
+			stdout:  "Let me see.\nIt said hi.\n",
+			stderr:  `[echo] "{\"text\":\"hi\"}"`,
+		},
+		"failed tool call": {
+			args:    []string{"x"},
+			replies: []string{head + call(`{}`) + end("tool_use"), head + text("Sorry.") + end("end_turn")},
+			stdout:  "Sorry.\n",
+			stderr:  "[echo] failed: ",
+		},
+		"cut off":     {args: []string{"x"}, replies: []string{head + text("It is") + end("max_tokens")}, stdout: "It is\n", stderr: "cut off"},
+		"turn limit":  {args: []string{"-max-turns", "1", "x"}, replies: []string{head + call(`{"text":"a"}`) + end("tool_use")}, code: 1, stderr: "turn limit"},
+		"API error":   {args: []string{"x"}, code: 1, stderr: "HTTP 400"},
+		"no prompt":   {code: 2, stderr: "Usage:"},
+		"wrong flag":  {args: []string{"-nope"}, code: 2, stderr: "-nope"},
+		"asked usage": {args: []string{"-h"}, stderr: "Usage:"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), tc.args, &stdout, &stderr, env(serve(t, tc.replies...)))
+		if code != tc.code || stdout.String() != tc.stdout || !strings.Contains(stderr.String(), tc.stderr) {
+			t.Errorf("%s: exit code %d\nstdout: %q\nstderr: %q", name, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestMissingKey(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"x"}, &stdout, &stderr, func(string) string { return "" })
+	if code != 2 || !strings.Contains(stderr.String(), "ANTHROPIC_API_KEY") {
+		t.Errorf("exit code %d, stderr %q", code, stderr.String())
+	}
+}
