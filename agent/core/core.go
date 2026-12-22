@@ -22,8 +22,10 @@ type Config struct {
 	MaxOutputTokens int64 `json:"max_output_tokens"`
 	MaxToolCalls    int   `json:"max_tool_calls"`
 
-	// The settings below are part of the contract but do nothing yet.
-
+	// Compaction shortens the conversation once the prompt of the last model
+	// call was larger than CompactAt tokens; zero turns it off. It leaves the
+	// last KeepTurns turns alone, and always at least one, because the model has
+	// yet to see the results in the newest turn.
 	CompactAt int64 `json:"compact_at"`
 	KeepTurns int   `json:"keep_turns"`
 }
@@ -37,6 +39,9 @@ type State struct {
 	ToolCalls int                 `json:"tool_calls"` // calls handed out to run
 	Pending   []provider.ToolCall `json:"pending"`    // calls waiting for results
 	Finished  bool                `json:"finished"`
+
+	// Compacting is set while the answer to a Compact effect is due.
+	Compacting bool `json:"compacting"`
 
 	// ContextTokens is the prompt size of the last model call. Usage cannot
 	// give it, being a running total.
@@ -68,7 +73,8 @@ type ToolResults struct {
 	Results []provider.ToolResult `json:"results"`
 }
 
-// Compacted answers Compact.
+// Compacted answers Compact. If the summary is blank, the run goes on with the
+// conversation as it is.
 type Compacted struct {
 	Summary string         `json:"summary"`
 	Usage   provider.Usage `json:"usage"`

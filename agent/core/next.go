@@ -36,6 +36,8 @@ func Next(cfg Config, s State, in Input) (State, Effect, error) {
 		next, effect, err = modelResult(cfg, s, in)
 	case ToolResults:
 		next, effect, err = toolResults(cfg, s, in)
+	case Compacted:
+		next, effect, err = compacted(cfg, s, in)
 	default:
 		err = invalid("%T is not supported", in)
 	}
@@ -66,6 +68,9 @@ func modelResult(cfg Config, s State, in ModelResult) (State, Effect, error) {
 	}
 	if len(s.Pending) > 0 {
 		return s, nil, invalid("model result while %d tool calls are pending", len(s.Pending))
+	}
+	if s.Compacting {
+		return s, nil, invalid("model result while a summary is due")
 	}
 	if err := checkReply(in.Message); err != nil {
 		return s, nil, err
@@ -162,6 +167,10 @@ func refuseCalls(s State, calls []provider.ToolCall, why string) State {
 func nextCall(cfg Config, s State) (State, Effect) {
 	if reason := limitReached(cfg, s); reason != "" {
 		return finish(s, reason)
+	}
+	s, effect := compact(cfg, s)
+	if effect != nil {
+		return s, effect
 	}
 	return callModel(cfg, s)
 }
