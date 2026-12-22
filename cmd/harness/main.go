@@ -60,7 +60,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	if url := getenv("ANTHROPIC_BASE_URL"); url != "" {
 		opts = append(opts, anthropic.WithBaseURL(url))
 	}
-	tools, err := tool.NewRegistry(builtin.Echo{})
+	tools, err := tool.NewRegistry(builtin.Echo())
 	if err != nil {
 		fmt.Fprintln(stderr, "harness:", err)
 		return 1

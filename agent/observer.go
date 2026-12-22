@@ -1,9 +1,13 @@
 package agent
 
-import "github.com/syedshariq-a/harness/provider"
+import (
+	"sync"
+
+	"github.com/syedshariq-a/harness/provider"
+)
 
 // Observer watches a run. Run calls it while the run waits, so OnEvent should
-// return quickly.
+// return quickly. Calls never overlap, even while tools run in parallel.
 type Observer interface{ OnEvent(ev Event) }
 
 // ObserverFunc is a function used as an Observer.
@@ -31,6 +35,18 @@ type ToolEnd struct {
 func (TextDelta) isEvent() {}
 func (ToolStart) isEvent() {}
 func (ToolEnd) isEvent()   {}
+
+// serialObserver keeps calls to an observer from overlapping.
+type serialObserver struct {
+	mu       sync.Mutex
+	observer Observer
+}
+
+func (s *serialObserver) OnEvent(ev Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observer.OnEvent(ev)
+}
 
 // observedStream reports text to an observer on its way through.
 type observedStream struct {

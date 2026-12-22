@@ -44,7 +44,7 @@ func TestEchoRun(t *testing.T) {
 	second := fake.Say("done")
 	second.Usage = provider.Usage{Input: 14, Output: 1}
 	model := fake.New(first, second)
-	tools := registry(t, builtin.Echo{})
+	tools := registry(t, builtin.Echo())
 
 	var effects []string
 	res, err := Run(t.Context(), core.Config{Model: "m"}, model, tools, "say hi", recordEffects(&effects))
@@ -86,7 +86,7 @@ func TestEchoRun(t *testing.T) {
 func TestMaxTurns(t *testing.T) {
 	const limit = 3
 	model := fake.Forever(fake.Call(echoCall("1", "again")))
-	res, err := Run(t.Context(), core.Config{MaxTurns: limit}, model, registry(t, builtin.Echo{}), "loop")
+	res, err := Run(t.Context(), core.Config{MaxTurns: limit}, model, registry(t, builtin.Echo()), "loop")
 	if !errors.Is(err, ErrMaxTurns) {
 		t.Errorf("got error %v", err)
 	}
@@ -125,7 +125,7 @@ func TestToolFailuresBecomeResults(t *testing.T) {
 		),
 		fake.Say("sorry"),
 	)
-	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}, broken), "go")
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo(), broken), "go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +166,8 @@ func testCancelDuringTools(t *testing.T, maxTurns int) {
 		cancel()
 		return tool.Result{Content: "ran"}, nil
 	})
-	model := fake.Forever(fake.Call(provider.ToolCall{ID: "1", Name: "func"}, echoCall("2", "never")))
-	res, err := Run(ctx, core.Config{MaxTurns: maxTurns}, model, registry(t, stop, builtin.Echo{}), "go")
+	model := fake.Forever(fake.Call(provider.ToolCall{ID: "1", Name: "func"}, provider.ToolCall{ID: "2", Name: "func"}))
+	res, err := Run(ctx, core.Config{MaxTurns: maxTurns}, model, registry(t, stop, builtin.Echo()), "go")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("got error %v", err)
 	}
@@ -185,7 +185,7 @@ func testCancelDuringTools(t *testing.T, maxTurns int) {
 
 func TestModelErrorEndsRun(t *testing.T) {
 	model := fake.New(fake.Call(echoCall("1", "hi")))
-	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}), "go")
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo()), "go")
 	if !errors.Is(err, fake.ErrScriptExhausted) {
 		t.Errorf("got error %v", err)
 	}
@@ -195,13 +195,13 @@ func TestModelErrorEndsRun(t *testing.T) {
 }
 
 func TestObserver(t *testing.T) {
-	first := fake.Call(echoCall("1", "hi"), provider.ToolCall{ID: "2", Name: "nope"})
+	first := fake.Call(echoCall("1", "hi"))
 	first.Parts = append([]provider.Part{provider.Text{Text: "let me see what echo says"}}, first.Parts...)
-	model := fake.New(first, fake.Say("it says hi"))
+	model := fake.New(first, fake.Call(provider.ToolCall{ID: "2", Name: "nope"}), fake.Say("it says hi"))
 
 	var got []string
 	chunks := 0
-	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}), "go",
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo()), "go",
 		WithObserver(ObserverFunc(func(ev Event) {
 			switch ev := ev.(type) {
 			case TextDelta:

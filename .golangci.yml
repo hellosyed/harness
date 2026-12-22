@@ -25,6 +25,8 @@ linters:
     - usetesting
     - whitespace
   settings:
+    exhaustive:
+      default-signifies-exhaustive: true
     revive:
       rules:
         - name: exported
