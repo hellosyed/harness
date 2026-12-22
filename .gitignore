@@ -17,3 +17,6 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# Failing cases that rapid saves
+**/testdata/rapid/
