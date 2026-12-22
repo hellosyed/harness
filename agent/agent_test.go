@@ -1,0 +1,187 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/syedshariq-a/harness/agent/core"
+	"github.com/syedshariq-a/harness/provider"
+	"github.com/syedshariq-a/harness/provider/fake"
+	"github.com/syedshariq-a/harness/tool"
+	"github.com/syedshariq-a/harness/tool/builtin"
+)
+
+func echoCall(id, text string) provider.ToolCall {
+	return provider.ToolCall{ID: id, Name: "echo", Input: json.RawMessage(fmt.Sprintf(`{"text":%q}`, text))}
+}
+
+func registry(t *testing.T, tools ...tool.Tool) *tool.Registry {
+	t.Helper()
+	r, err := tool.NewRegistry(tools...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// recordEffects notes the type of each effect that core asks for.
+func recordEffects(into *[]string) Option {
+	return func(o *options) {
+		o.onEffect = func(e core.Effect) {
+			*into = append(*into, strings.TrimPrefix(fmt.Sprintf("%T", e), "core."))
+		}
+	}
+}
+
+func TestEchoRun(t *testing.T) {
+	first := fake.Call(echoCall("1", "hi"))
+	first.Usage = provider.Usage{Input: 10, Output: 2}
+	second := fake.Say("done")
+	second.Usage = provider.Usage{Input: 14, Output: 1}
+	model := fake.New(first, second)
+	tools := registry(t, builtin.Echo{})
+
+	var effects []string
+	res, err := Run(t.Context(), core.Config{Model: "m"}, model, tools, "say hi", recordEffects(&effects))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{"CallModel", "RunTools", "CallModel", "Done"}; !reflect.DeepEqual(effects, want) {
+		t.Errorf("effects are %v, want %v", effects, want)
+	}
+	want := &Result{
+		Final: provider.Message{Role: provider.RoleAssistant, Parts: []provider.Part{provider.Text{Text: "done"}}},
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Parts: []provider.Part{provider.Text{Text: "say hi"}}},
+			{Role: provider.RoleAssistant, Parts: []provider.Part{echoCall("1", "hi")}},
+			{Role: provider.RoleUser, Parts: []provider.Part{provider.ToolResult{CallID: "1", Content: "hi"}}},
+			{Role: provider.RoleAssistant, Parts: []provider.Part{provider.Text{Text: "done"}}},
+		},
+		Usage:  provider.Usage{Input: 24, Output: 3},
+		Reason: core.Completed,
+	}
+	if !reflect.DeepEqual(res, want) {
+		t.Errorf("got  %+v\nwant %+v", res, want)
+	}
+
+	requests := model.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("model was called %d times", len(requests))
+	}
+	if !reflect.DeepEqual(requests[1].Messages, want.Messages[:3]) {
+		t.Errorf("second request carries %+v", requests[1].Messages)
+	}
+	if !reflect.DeepEqual(requests[0].Tools, tools.Specs()) {
+		t.Errorf("model was offered %+v", requests[0].Tools)
+	}
+}
+
+func TestMaxTurns(t *testing.T) {
+	const limit = 3
+	model := fake.Forever(fake.Call(echoCall("1", "again")))
+	res, err := Run(t.Context(), core.Config{MaxTurns: limit}, model, registry(t, builtin.Echo{}), "loop")
+	if !errors.Is(err, ErrMaxTurns) {
+		t.Errorf("got error %v", err)
+	}
+	if res.Reason != core.MaxTurns {
+		t.Errorf("reason is %q", res.Reason)
+	}
+	if n := len(model.Requests()); n != limit {
+		t.Errorf("model was called %d times, want %d", n, limit)
+	}
+	// The calls of the last turn still get their results.
+	if n := len(res.Messages); n != 1+2*limit {
+		t.Errorf("transcript has %d messages, want %d", n, 1+2*limit)
+	}
+	if want := res.Messages[len(res.Messages)-2]; !reflect.DeepEqual(res.Final, want) {
+		t.Errorf("final message is %+v, want %+v", res.Final, want)
+	}
+}
+
+type funcTool func(context.Context) (tool.Result, error)
+
+func (funcTool) Spec() tool.Spec { return tool.Spec{Name: "func"} }
+
+func (f funcTool) Call(ctx context.Context, _ json.RawMessage) (tool.Result, error) { return f(ctx) }
+
+func TestToolFailuresBecomeResults(t *testing.T) {
+	broken := funcTool(func(context.Context) (tool.Result, error) {
+		return tool.Result{}, errors.New("disk on fire")
+	})
+	model := fake.New(
+		fake.Call(
+			provider.ToolCall{ID: "1", Name: "nope", Input: json.RawMessage(`{}`)},
+			provider.ToolCall{ID: "2", Name: "echo", Input: json.RawMessage(`{"text":`)},
+			provider.ToolCall{ID: "3", Name: "echo", Input: json.RawMessage(`{}`)},
+			provider.ToolCall{ID: "4", Name: "func", Input: json.RawMessage(`{}`)},
+			echoCall("5", "fine"),
+		),
+		fake.Say("sorry"),
+	)
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}, broken), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := res.Messages[2].Parts
+	for i, want := range []string{"unknown tool", "invalid input", "text is required", "disk on fire", "fine"} {
+		got := parts[i].(provider.ToolResult)
+		if !strings.Contains(got.Content, want) || got.IsError != (i < 4) {
+			t.Errorf("result %d is %+v, want %q", i, got, want)
+		}
+	}
+}
+
+func TestToolOutputIsStorable(t *testing.T) {
+	binary := funcTool(func(context.Context) (tool.Result, error) {
+		return tool.Result{Content: "a\xffb"}, nil
+	})
+	model := fake.New(fake.Call(provider.ToolCall{ID: "1", Name: "func"}), fake.Say("ok"))
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, binary), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Messages[2].Parts[0].(provider.ToolResult).Content; got != "a\uFFFDb" {
+		t.Errorf("content is %q", got)
+	}
+}
+
+func TestCancelDuringTools(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop := funcTool(func(context.Context) (tool.Result, error) {
+		cancel()
+		return tool.Result{Content: "ran"}, nil
+	})
+	model := fake.Forever(fake.Call(provider.ToolCall{ID: "1", Name: "func"}, echoCall("2", "never")))
+	res, err := Run(ctx, core.Config{}, model, registry(t, stop, builtin.Echo{}), "go")
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got error %v", err)
+	}
+	if len(res.Messages) != 3 || len(model.Requests()) != 1 {
+		t.Fatalf("got %d messages after %d model calls", len(res.Messages), len(model.Requests()))
+	}
+	parts := res.Messages[2].Parts
+	if got := parts[0].(provider.ToolResult); got.IsError || got.Content != "ran" {
+		t.Errorf("first result is %+v", got)
+	}
+	if got := parts[1].(provider.ToolResult); !got.IsError || !strings.Contains(got.Content, "not run") {
+		t.Errorf("second result is %+v", got)
+	}
+}
+
+func TestModelErrorEndsRun(t *testing.T) {
+	model := fake.New(fake.Call(echoCall("1", "hi")))
+	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo{}), "go")
+	if !errors.Is(err, fake.ErrScriptExhausted) {
+		t.Errorf("got error %v", err)
+	}
+	if len(res.Messages) != 3 || res.Reason != "" {
+		t.Errorf("got %+v", res)
+	}
+}
