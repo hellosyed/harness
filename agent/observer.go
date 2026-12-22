@@ -17,7 +17,7 @@ type ObserverFunc func(Event)
 // OnEvent implements Observer.
 func (f ObserverFunc) OnEvent(ev Event) { f(ev) }
 
-// Event is one of TextDelta, Retry, ToolStart or ToolEnd.
+// Event is one of TextDelta, Retry, ToolStart, ToolEnd or Compaction.
 type Event interface{ isEvent() }
 
 // TextDelta is a piece of the model's text, sent as it arrives. If the reply
@@ -41,10 +41,16 @@ type ToolEnd struct {
 	Result provider.ToolResult
 }
 
-func (TextDelta) isEvent() {}
-func (Retry) isEvent()     {}
-func (ToolStart) isEvent() {}
-func (ToolEnd) isEvent()   {}
+// Compaction reports that Summary took the place of the older part of the
+// conversation. When Summary is empty the model gave no usable one, and the
+// conversation stayed as it was. Clearing old tool results is not reported.
+type Compaction struct{ Summary string }
+
+func (TextDelta) isEvent()  {}
+func (Retry) isEvent()      {}
+func (ToolStart) isEvent()  {}
+func (ToolEnd) isEvent()    {}
+func (Compaction) isEvent() {}
 
 // serialObserver keeps calls to an observer from overlapping.
 type serialObserver struct {
