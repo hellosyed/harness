@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/syedshariq-a/harness/provider"
 )
@@ -19,6 +21,11 @@ type Turn struct {
 	Parts []provider.Part
 	Usage provider.Usage
 	Stop  provider.StopReason
+
+	Delay    time.Duration // wait before each event
+	Err      error         // fail with Err in place of event ErrAt, counted from 0
+	ErrAt    int
+	EndEarly bool // leave out the stop event, as a dropped connection would
 }
 
 // Say is a turn that answers with text.
@@ -38,6 +45,7 @@ func Call(calls ...provider.ToolCall) Turn {
 // Provider replays a script, one turn per call.
 type Provider struct {
 	next func(call int) (Turn, bool)
+	seed uint64
 
 	mu       sync.Mutex
 	requests []provider.Request
@@ -59,6 +67,13 @@ func Forever(turn Turn) *Provider {
 	return &Provider{next: func(int) (Turn, bool) { return turn, true }}
 }
 
+// WithSeed changes how replies are split into events, and returns p. The same
+// seed always gives the same split.
+func (p *Provider) WithSeed(seed uint64) *Provider {
+	p.seed = seed
+	return p
+}
+
 // Requests returns the requests received so far.
 func (p *Provider) Requests() []provider.Request {
 	p.mu.Lock()
@@ -73,51 +88,86 @@ func (p *Provider) Stream(ctx context.Context, req provider.Request) (provider.S
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	turn, ok := p.next(len(p.requests))
+	call := len(p.requests)
 	p.requests = append(p.requests, req)
+	turn, ok := p.next(call)
 	if !ok {
 		return nil, ErrScriptExhausted
 	}
-	return &stream{ctx: ctx, events: turn.events()}, nil
+	random := rand.New(rand.NewPCG(p.seed, uint64(call))) //nolint:gosec // has to be repeatable, not secure
+	return &stream{ctx: ctx, turn: turn, events: turn.events(random)}, nil
 }
 
-// events sends every part whole.
-func (t Turn) events() []provider.Event {
-	var events []provider.Event
+// events splits the text and tool input of t into chunks of random sizes.
+func (t Turn) events(random *rand.Rand) []provider.Event {
 	stop := provider.StopEndTurn
+	// Real providers report the prompt first and the output as it grows.
+	prompt := t.Usage
+	prompt.Output = 0
+	events := []provider.Event{prompt}
 	for i, p := range t.Parts {
 		switch p := p.(type) {
 		case provider.Text:
-			events = append(events, provider.TextDelta(p))
+			for _, chunk := range split(random, p.Text) {
+				events = append(events, provider.TextDelta{Text: chunk})
+			}
 		case provider.ToolCall:
 			stop = provider.StopToolUse
-			events = append(events,
-				provider.ToolCallStart{Index: i, ID: p.ID, Name: p.Name},
-				provider.ToolArgsDelta{Index: i, JSON: string(p.Input)},
-				provider.ToolCallEnd{Index: i})
+			events = append(events, provider.ToolCallStart{Index: i, ID: p.ID, Name: p.Name})
+			for _, chunk := range split(random, string(p.Input)) {
+				events = append(events, provider.ToolArgsDelta{Index: i, JSON: chunk})
+			}
+			events = append(events, provider.ToolCallEnd{Index: i})
 		}
+	}
+	events = append(events, t.Usage)
+	if t.EndEarly {
+		return events
 	}
 	if t.Stop != "" {
 		stop = t.Stop
 	}
-	return append(events, t.Usage, provider.Stop{Reason: stop})
+	return append(events, provider.Stop{Reason: stop})
+}
+
+// split cuts s into pieces of one to eight characters.
+func split(random *rand.Rand, s string) []string {
+	var pieces []string
+	for runes := []rune(s); len(runes) > 0; {
+		n := min(1+random.IntN(8), len(runes))
+		pieces = append(pieces, string(runes[:n]))
+		runes = runes[n:]
+	}
+	return pieces
 }
 
 type stream struct {
 	ctx    context.Context
+	turn   Turn
 	events []provider.Event
+	sent   int
 }
 
 func (s *stream) Next() (provider.Event, error) {
+	if s.turn.Delay > 0 {
+		timer := time.NewTimer(s.turn.Delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-s.ctx.Done():
+		}
+	}
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(s.events) == 0 {
+	if s.turn.Err != nil && s.sent == min(s.turn.ErrAt, len(s.events)) {
+		return nil, s.turn.Err
+	}
+	if s.sent == len(s.events) {
 		return nil, io.EOF
 	}
-	ev := s.events[0]
-	s.events = s.events[1:]
-	return ev, nil
+	s.sent++
+	return s.events[s.sent-1], nil
 }
 
 func (s *stream) Close() error { return nil }
