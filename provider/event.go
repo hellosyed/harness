@@ -1,0 +1,44 @@
+package provider
+
+// Event is one of TextDelta, ToolCallStart, ToolArgsDelta, ToolCallEnd, Usage
+// or Stop.
+type Event interface{ isEvent() }
+
+// TextDelta carries the next piece of the model's text.
+type TextDelta struct {
+	Text string `json:"text"`
+}
+
+// ToolCallStart opens a tool call. Index identifies the call within the stream.
+type ToolCallStart struct {
+	Index int    `json:"index"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+}
+
+// ToolArgsDelta carries the next fragment of a tool call's input. A fragment
+// is not valid JSON on its own.
+type ToolArgsDelta struct {
+	Index int    `json:"index"`
+	JSON  string `json:"json"`
+}
+
+// ToolCallEnd closes a tool call, whose input is now complete.
+type ToolCallEnd struct {
+	Index int `json:"index"`
+}
+
+// Stop says why the model stopped. A reply without one is incomplete.
+type Stop struct {
+	Reason StopReason `json:"reason"`
+}
+
+func (TextDelta) isEvent()     {}
+func (ToolCallStart) isEvent() {}
+func (ToolArgsDelta) isEvent() {}
+func (ToolCallEnd) isEvent()   {}
+func (Stop) isEvent()          {}
+
+// As an event, Usage is the running total for the call so far, so each one
+// replaces the last.
+func (Usage) isEvent() {}
