@@ -276,3 +276,20 @@ func TestOpenFilesNeedsADirectory(t *testing.T) {
 		t.Error("opened a directory that does not exist")
 	}
 }
+
+// Invalid bytes grow when the run replaces them, which must not push a page
+// over the output cap.
+func TestGarbledFilesStayBelowTheCap(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{"garbled": strings.Repeat(strings.Repeat("a\xff", 40)+"\n", 2000)})
+	tools := open(t, dir)
+	for name, in := range map[string]map[string]any{
+		"read_file": {"path": "garbled"},
+		"grep":      {"pattern": "a"},
+	} {
+		got, err := call(t, tools[name], in)
+		if err != nil || !utf8.ValidString(got) || len(got) > agent.DefaultOutputCap || !strings.Contains(got, "follow, ") {
+			t.Errorf("%s: %d bytes, valid %v, %v", name, len(got), utf8.ValidString(got), err)
+		}
+	}
+}

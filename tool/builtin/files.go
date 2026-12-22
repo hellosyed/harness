@@ -143,6 +143,10 @@ func show(line []byte, cut int) string {
 	return fmt.Sprintf("%s [%d more bytes in this line]", line, cut)
 }
 
+// valid replaces invalid UTF-8. The run would do it as well, but it makes text
+// longer, so it has to happen before the length is checked.
+func valid(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
 type readInput struct {
 	Path   string `json:"path" desc:"file to read, relative to the root directory"`
 	Offset int    `json:"offset,omitempty" desc:"number of the first line to read, 1 by default"`
@@ -185,7 +189,7 @@ func (f *Files) readFile(ctx context.Context, in readInput) (string, error) {
 		if n < first {
 			continue
 		}
-		numbered := fmt.Sprintf("%d\t%s\n", n, show(line, cut))
+		numbered := valid(fmt.Sprintf("%d\t%s\n", n, show(line, cut)))
 		if out.Len()+len(numbered) > maxOutput || (in.Limit > 0 && n-first >= in.Limit) {
 			return fmt.Sprintf("%s[more lines follow, continue at offset %d]", out.String(), n), nil
 		}
@@ -218,9 +222,9 @@ func (f *Files) listDir(_ context.Context, in listInput) (string, error) {
 	}
 	var out strings.Builder
 	for i, e := range entries {
-		line := e.Name() + "\n"
+		line := valid(e.Name()) + "\n"
 		if e.IsDir() {
-			line = e.Name() + "/\n"
+			line = valid(e.Name()) + "/\n"
 		}
 		if out.Len()+len(line) > maxOutput {
 			return fmt.Sprintf("%s[%d more entries]", out.String(), len(entries)-i), nil
@@ -317,7 +321,7 @@ func (f *Files) grepFile(ctx context.Context, re *regexp.Regexp, name string, ou
 		if len(line) > maxLine {
 			line, cut = line[:maxLine], cut+len(line)-maxLine
 		}
-		match := fmt.Sprintf("%s:%d: %s\n", name, n, show(line, cut))
+		match := valid(fmt.Sprintf("%s:%d: %s\n", name, n, show(line, cut)))
 		if out.Len()+len(match) > maxOutput {
 			return errOutputFull
 		}
