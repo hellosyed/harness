@@ -141,6 +141,7 @@ func TestCollect(t *testing.T) {
 
 func TestCollectFailures(t *testing.T) {
 	boom := errors.New("boom")
+	used := provider.Usage{Input: 10, Output: 7}
 	start := provider.ToolCallStart{Index: 0, ID: "a", Name: "b"}
 	stop := provider.Stop{Reason: provider.StopEndTurn}
 	for name, tc := range map[string]struct {
@@ -154,12 +155,13 @@ func TestCollectFailures(t *testing.T) {
 		"input with no call": {events{[]provider.Event{provider.ToolArgsDelta{}, stop}, io.EOF}, nil},
 		"end with no call":   {events{[]provider.Event{provider.ToolCallEnd{}, stop}, io.EOF}, nil},
 	} {
+		tc.in.list = append([]provider.Event{used}, tc.in.list...)
 		got, err := provider.Collect(&tc.in)
 		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 			t.Errorf("%s: got error %v, want %v", name, err, tc.want)
 		}
-		if !reflect.DeepEqual(got, provider.Reply{}) {
-			t.Errorf("%s: returned part of the reply: %+v", name, got)
+		if !reflect.DeepEqual(got, provider.Reply{Usage: used}) {
+			t.Errorf("%s: got %+v, want nothing but the usage", name, got)
 		}
 	}
 }

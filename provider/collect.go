@@ -13,8 +13,9 @@ type Reply struct {
 	Stop    StopReason `json:"stop"`
 }
 
-// Collect reads s to its end and assembles the reply. On error it returns no
-// part of the reply, so that a failed attempt cannot leak into a transcript.
+// Collect reads s to its end and assembles the reply. On error the
+// message is empty, so that a failed attempt cannot leak into a transcript, but
+// Usage still says what the attempt had used by then.
 // It does not close s.
 func Collect(s Stream) (Reply, error) {
 	var (
@@ -26,13 +27,13 @@ func Collect(s Stream) (Reply, error) {
 		ev, err := s.Next()
 		if errors.Is(err, io.EOF) {
 			if reply.Stop == "" || len(open) > 0 {
-				return Reply{}, ErrIncompleteStream
+				return Reply{Usage: reply.Usage}, ErrIncompleteStream
 			}
 			reply.Message.Parts = parts
 			return reply, nil
 		}
 		if err != nil {
-			return Reply{}, err
+			return Reply{Usage: reply.Usage}, err
 		}
 
 		switch ev := ev.(type) {
@@ -46,14 +47,14 @@ func Collect(s Stream) (Reply, error) {
 			parts = append(parts, Text(ev))
 		case ToolCallStart:
 			if _, ok := open[ev.Index]; ok {
-				return Reply{}, errors.New("provider: tool call started twice")
+				return Reply{Usage: reply.Usage}, errors.New("provider: tool call started twice")
 			}
 			open[ev.Index] = len(parts)
 			parts = append(parts, ToolCall{ID: ev.ID, Name: ev.Name})
 		case ToolArgsDelta:
 			at, ok := open[ev.Index]
 			if !ok {
-				return Reply{}, errors.New("provider: tool input outside a tool call")
+				return Reply{Usage: reply.Usage}, errors.New("provider: tool input outside a tool call")
 			}
 			call := parts[at].(ToolCall)
 			call.Input = append(call.Input, ev.JSON...)
@@ -61,7 +62,7 @@ func Collect(s Stream) (Reply, error) {
 		case ToolCallEnd:
 			at, ok := open[ev.Index]
 			if !ok {
-				return Reply{}, errors.New("provider: tool call ended without a start")
+				return Reply{Usage: reply.Usage}, errors.New("provider: tool call ended without a start")
 			}
 			// A tool without parameters may be called with no input at all.
 			if call := parts[at].(ToolCall); len(call.Input) == 0 {
@@ -74,7 +75,7 @@ func Collect(s Stream) (Reply, error) {
 		case Stop:
 			reply.Stop = ev.Reason
 		default:
-			return Reply{}, errors.New("provider: unknown event type")
+			return Reply{Usage: reply.Usage}, errors.New("provider: unknown event type")
 		}
 	}
 }
