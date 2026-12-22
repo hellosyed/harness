@@ -13,9 +13,6 @@ type Reply struct {
 	Stop    StopReason `json:"stop"`
 }
 
-// ErrIncompleteStream reports a stream that ended before the reply did.
-var ErrIncompleteStream = errors.New("provider: stream ended before the reply was complete")
-
 // Collect reads s to its end and assembles the reply. On error it returns no
 // part of the reply, so that a failed attempt cannot leak into a transcript.
 // It does not close s.
