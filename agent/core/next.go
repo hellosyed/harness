@@ -33,7 +33,7 @@ func Next(cfg Config, s State, in Input) (State, Effect, error) {
 	case Start:
 		next, effect, err = start(cfg, s, in)
 	case ModelResult:
-		next, effect, err = modelResult(s, in)
+		next, effect, err = modelResult(cfg, s, in)
 	case ToolResults:
 		next, effect, err = toolResults(cfg, s, in)
 	default:
@@ -59,7 +59,7 @@ func start(cfg Config, s State, in Start) (State, Effect, error) {
 	return s, callModel(cfg, s), nil
 }
 
-func modelResult(s State, in ModelResult) (State, Effect, error) {
+func modelResult(cfg Config, s State, in ModelResult) (State, Effect, error) {
 	if len(s.Messages) == 0 {
 		return s, nil, invalid("model result before the run started")
 	}
@@ -75,12 +75,23 @@ func modelResult(s State, in ModelResult) (State, Effect, error) {
 	s.Usage = s.Usage.Add(in.Usage)
 	s.ContextTokens = in.Usage.ContextTokens()
 
-	// The calls decide what happens next, not in.Stop: a reply cut off by
-	// max_tokens can still hold calls, and each of them needs a result.
 	calls := in.Message.ToolCalls()
 	if len(calls) == 0 {
 		s.Finished = true
 		return s, Done{Final: in.Message, Reason: Completed}, nil
+	}
+	if in.Stop != provider.StopToolUse {
+		// The reply was cut off, so the input of its calls may be incomplete.
+		// They must not run, but each still needs a result.
+		results := make([]provider.Part, len(calls))
+		for i, c := range calls {
+			results[i] = provider.ToolResult{
+				CallID:  c.ID,
+				Content: fmt.Sprintf("not run: the reply ended early (%s)", in.Stop),
+				IsError: true,
+			}
+		}
+		return answerCalls(cfg, s, results)
 	}
 	s.ToolCalls += len(calls)
 	s.Pending = calls
@@ -125,10 +136,14 @@ func toolResults(cfg Config, s State, in ToolResults) (State, Effect, error) {
 		parts[i] = r
 	}
 
-	// Pending is only set along with the assistant message that made the calls.
-	reply := s.Messages[len(s.Messages)-1]
-	s.Messages = appendMessage(s.Messages, provider.Message{Role: provider.RoleUser, Parts: parts})
 	s.Pending = nil
+	return answerCalls(cfg, s, parts)
+}
+
+// answerCalls adds the results of the calls in the last message.
+func answerCalls(cfg Config, s State, results []provider.Part) (State, Effect, error) {
+	reply := s.Messages[len(s.Messages)-1]
+	s.Messages = appendMessage(s.Messages, provider.Message{Role: provider.RoleUser, Parts: results})
 
 	// The limit is checked here and not when the calls arrive, so that a run
 	// never ends with calls that have no results.

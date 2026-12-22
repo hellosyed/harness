@@ -24,9 +24,15 @@ func call(id, input string) provider.ToolCall {
 }
 
 func reply(parts ...provider.Part) core.ModelResult {
+	m := provider.Message{Role: provider.RoleAssistant, Parts: parts}
+	stop := provider.StopEndTurn
+	if len(m.ToolCalls()) > 0 {
+		stop = provider.StopToolUse
+	}
 	return core.ModelResult{
-		Message: provider.Message{Role: provider.RoleAssistant, Parts: parts},
+		Message: m,
 		Usage:   provider.Usage{Input: 10, Output: 5, CacheRead: 3, CacheWrite: 2},
+		Stop:    stop,
 	}
 }
 
@@ -179,5 +185,39 @@ func TestInvalidInputs(t *testing.T) {
 		if got := encode(t, s); got != before {
 			t.Errorf("%s: state changed:\n got %s\nwant %s", name, got, before)
 		}
+	}
+}
+
+// The input of a call in a reply that was cut off can be incomplete, even when
+// it happens to be valid JSON.
+func TestCutOffCallsDoNotRun(t *testing.T) {
+	cut := reply(provider.Text{Text: "x"}, call("a", `{}`), call("b", `{"te`))
+	cut.Stop = provider.StopMaxTokens
+
+	s := advance(t, core.Start{Prompt: "go"})
+	next, effect, err := core.Next(cfg, s, cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := effect.(core.CallModel); !ok {
+		t.Errorf("effect is %T, want CallModel", effect)
+	}
+	if len(next.Pending) != 0 || next.ToolCalls != 0 || len(next.Messages) != 3 {
+		t.Fatalf("got %+v", next)
+	}
+	for i, id := range []string{"a", "b"} {
+		if r := next.Messages[2].Parts[i].(provider.ToolResult); r.CallID != id || !r.IsError {
+			t.Errorf("result %d is %+v", i, r)
+		}
+	}
+
+	last := cfg
+	last.MaxTurns = 1
+	_, effect, err = core.Next(last, s, cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, ok := effect.(core.Done); !ok || done.Reason != core.MaxTurns {
+		t.Errorf("at the turn limit the effect is %+v", effect)
 	}
 }

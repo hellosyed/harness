@@ -9,12 +9,12 @@ package core
 import "github.com/syedshariq-a/harness/provider"
 
 // Config holds the settings of a run. It must not change during the run. For
-// every limit, zero means no limit.
+// every limit on the run, zero means no limit.
 type Config struct {
 	Model     string              `json:"model"`
 	System    string              `json:"system"`
 	Tools     []provider.ToolSpec `json:"tools"`
-	MaxTokens int                 `json:"max_tokens"` // per model call
+	MaxTokens int                 `json:"max_tokens"` // per model call; zero leaves it to the provider
 	MaxTurns  int                 `json:"max_turns"`
 
 	// The settings below are part of the contract but do nothing yet.
@@ -30,10 +30,10 @@ type Config struct {
 // not started.
 type State struct {
 	Messages  []provider.Message  `json:"messages"`
-	Turn      int                 `json:"turn"`  // model calls answered
-	Usage     provider.Usage      `json:"usage"` // whole run
-	ToolCalls int                 `json:"tool_calls"`
-	Pending   []provider.ToolCall `json:"pending"` // calls waiting for results
+	Turn      int                 `json:"turn"`       // model calls answered
+	Usage     provider.Usage      `json:"usage"`      // whole run
+	ToolCalls int                 `json:"tool_calls"` // calls handed out to run
+	Pending   []provider.ToolCall `json:"pending"`    // calls waiting for results
 	Finished  bool                `json:"finished"`
 
 	// ContextTokens is the prompt size of the last model call. Usage cannot
