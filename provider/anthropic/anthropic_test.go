@@ -285,6 +285,7 @@ func TestRequest(t *testing.T) {
 			{Role: provider.RoleUser, Parts: []provider.Part{provider.Text{Text: "go"}}},
 			{Role: provider.RoleAssistant, Parts: []provider.Part{
 				provider.Text{},
+				provider.Text{Text: "\n\n"},
 				provider.ToolCall{ID: "1", Name: "grep", Input: json.RawMessage(`{"q": "x"}`)},
 				provider.ToolCall{ID: "2", Name: "grep", Input: json.RawMessage(`{"q": "cut`)},
 				provider.ToolCall{ID: "3", Name: "grep", Input: json.RawMessage(`[1]`)},

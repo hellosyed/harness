@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/syedshariq-a/harness/provider"
 )
@@ -69,8 +70,9 @@ func newRequest(req provider.Request) (apiRequest, error) {
 		for _, p := range m.Parts {
 			switch p := p.(type) {
 			case provider.Text:
-				// The API refuses empty text.
-				if p.Text != "" {
+				// The API can refuse text without content, which models do write
+				// ahead of a tool call.
+				if strings.TrimSpace(p.Text) != "" {
 					msg.Content = append(msg.Content, textBlock{Type: "text", Text: p.Text})
 				}
 			case provider.ToolCall:
