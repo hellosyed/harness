@@ -161,10 +161,38 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestMissingKey(t *testing.T) {
+func TestMissingSettings(t *testing.T) {
+	for want, args := range map[string][]string{
+		"ANTHROPIC_API_KEY": {"x"},
+		"OPENAI_API_KEY":    {"-provider", "openai", "-model", "m", "x"},
+		"needs a -model":    {"-provider", "openai", "x"},
+		`"nope"`:            {"-provider", "nope", "x"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), args, &stdout, &stderr, func(string) string { return "" })
+		if code != 2 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("%v: exit code %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
+// A local server needs no key.
+func TestOpenAI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("note", []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chunk := func(delta, reason string) string {
+		return fmt.Sprintf("data: {\"choices\":[{\"delta\":%s,\"finish_reason\":%q}]}\n\n", delta, reason)
+	}
+	url := serve(t,
+		chunk(`{"tool_calls":[{"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"note\"}"}}]}`, "tool_calls")+"data: [DONE]\n\n",
+		chunk(`{"content":"It says hi."}`, "stop")+"data: [DONE]\n\n")
+	getenv := func(name string) string { return map[string]string{"OPENAI_BASE_URL": url}[name] }
+
 	var stdout, stderr bytes.Buffer
-	code := run(t.Context(), []string{"x"}, &stdout, &stderr, func(string) string { return "" })
-	if code != 2 || !strings.Contains(stderr.String(), "ANTHROPIC_API_KEY") {
-		t.Errorf("exit code %d, stderr %q", code, stderr.String())
+	code := run(t.Context(), []string{"-provider", "openai", "-model", "m", "x"}, &stdout, &stderr, getenv)
+	if code != 0 || stdout.String() != "It says hi.\n" || !strings.Contains(stderr.String(), "[read_file]") {
+		t.Errorf("exit code %d\nstdout: %q\nstderr: %q", code, stdout.String(), stderr.String())
 	}
 }

@@ -19,9 +19,12 @@ import (
 	"github.com/syedshariq-a/harness/agent/core"
 	"github.com/syedshariq-a/harness/provider"
 	"github.com/syedshariq-a/harness/provider/anthropic"
+	"github.com/syedshariq-a/harness/provider/openai"
 	"github.com/syedshariq-a/harness/tool"
 	"github.com/syedshariq-a/harness/tool/builtin"
 )
+
+const defaultModel = "claude-opus-5-6"
 
 const defaultSystem = "You answer questions about the files in a directory, which your tools can read but not change. " +
 	"Look things up instead of guessing, and name the files your answer is based on."
@@ -36,7 +39,8 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	model := flags.String("model", "claude-opus-5-6", "model to use")
+	backend := flags.String("provider", "anthropic", "API to use: anthropic, or openai for any server with Chat Completions")
+	model := flags.String("model", "", "model to use, by default "+defaultModel+" with anthropic")
 	system := flags.String("system", defaultSystem, "system prompt")
 	dir := flags.String("root", ".", "directory the agent can read; what it reads is sent to the model")
 	maxTurns := flags.Int("max-turns", 20, "most model calls to make, 0 for no limit")
@@ -49,7 +53,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	keepTurns := flags.Int("keep-turns", 3, "latest turns that shortening leaves alone, at least 1")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: harness [flags] prompt")
-		fmt.Fprintln(stderr, "\nNeeds an API key in ANTHROPIC_API_KEY. ANTHROPIC_BASE_URL selects another server.\n\nFlags:")
+		fmt.Fprintln(stderr, "\nNeeds an API key in ANTHROPIC_API_KEY or OPENAI_API_KEY, depending on -provider.")
+		fmt.Fprintln(stderr, "ANTHROPIC_BASE_URL and OPENAI_BASE_URL select another server. For the latter, the key is optional.\n\nFlags:")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -63,14 +68,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		flags.Usage()
 		return 2
 	}
-	key := getenv("ANTHROPIC_API_KEY")
-	if key == "" {
-		fmt.Fprintln(stderr, "harness: ANTHROPIC_API_KEY is not set")
-		return 2
+	if *model == "" && *backend == "anthropic" {
+		*model = defaultModel
 	}
-	var opts []anthropic.Option
-	if url := getenv("ANTHROPIC_BASE_URL"); url != "" {
-		opts = append(opts, anthropic.WithBaseURL(url))
+	llm, err := newProvider(*backend, *model, getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, "harness:", err)
+		return 2
 	}
 	files, err := builtin.OpenFiles(*dir)
 	if err != nil {
@@ -95,7 +99,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		CompactAt: *compactAt, KeepTurns: *keepTurns,
 	}
 	out := &printer{stdout: stdout, stderr: stderr}
-	res, err := agent.Run(ctx, cfg, anthropic.New(key, opts...), tools, prompt, agent.WithObserver(out))
+	res, err := agent.Run(ctx, cfg, llm, tools, prompt, agent.WithObserver(out))
 	out.endLine()
 	if err != nil {
 		fmt.Fprintln(stderr, "harness:", err)
@@ -105,6 +109,36 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		fmt.Fprintln(stderr, "harness: the answer was cut off at the token limit")
 	}
 	return 0
+}
+
+// newProvider connects to the API called name, with settings from the
+// environment.
+func newProvider(name, model string, getenv func(string) string) (provider.Provider, error) {
+	switch name {
+	case "anthropic":
+		key, url := getenv("ANTHROPIC_API_KEY"), getenv("ANTHROPIC_BASE_URL")
+		if key == "" {
+			return nil, errors.New("ANTHROPIC_API_KEY is not set")
+		}
+		if url == "" {
+			url = anthropic.DefaultBaseURL
+		}
+		return anthropic.New(key, anthropic.WithBaseURL(url)), nil
+	case "openai":
+		key, url := getenv("OPENAI_API_KEY"), getenv("OPENAI_BASE_URL")
+		if model == "" {
+			return nil, errors.New("-provider openai needs a -model")
+		}
+		if url == "" {
+			if key == "" {
+				return nil, errors.New("OPENAI_API_KEY is not set")
+			}
+			url = openai.DefaultBaseURL
+		}
+		return openai.New(key, openai.WithBaseURL(url)), nil
+	default:
+		return nil, fmt.Errorf("unknown provider %q", name)
+	}
 }
 
 // printer shows a run as it happens.
