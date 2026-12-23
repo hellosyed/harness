@@ -2,7 +2,7 @@
 
 A provider-agnostic agent loop in Go, written from scratch: no agent framework and no LLM SDK.
 
-**Status:** early. The loop streams replies from the Anthropic Messages API, runs tools (in parallel where that is safe), repeats model calls that fail for a passing reason, stops at its budgets, and shortens the conversation when it gets long. Anthropic is the only provider so far.
+**Status:** early. The loop streams replies from the Anthropic Messages API or any server with OpenAI's Chat Completions API, runs tools (in parallel where that is safe), repeats model calls that fail for a passing reason, stops at its budgets, and shortens the conversation when it gets long.
 
 ## How it fits together
 
@@ -15,6 +15,8 @@ A provider-agnostic agent loop in Go, written from scratch: no agent framework a
 | `tool/builtin` | `read_file`, `list_dir` and `grep`, confined to one directory |
 | `retry` | Backoff with jitter, and the clock that tests replace |
 | `provider/anthropic` | The Anthropic Messages API over plain HTTP |
+| `provider/openai` | The OpenAI Chat Completions API, which Ollama and vLLM offer too |
+| `provider/conformance` | The tests that every provider has to pass |
 | `provider/fake` | A scripted model for tests |
 | `sse` | A server-sent events parser |
 | `cmd/harness` | The command line agent |
@@ -29,6 +31,30 @@ go run ./cmd/harness -root . "How does the agent decide which tools run in paral
 ```
 
 The answer is printed as it arrives. If a reply breaks off, a note on standard error says so and the reply starts over, which leaves the first part of it on the screen. The agent can read the files below `-root` but not change them, and what it reads is sent to the model. That includes hidden and gitignored files, such as `.env`.
+
+### With a local model
+
+The `openai` provider works with any server that has the Chat Completions API. With [Ollama](https://ollama.com) installed, nothing leaves your machine:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # leave it running; quit the Ollama app first if it is open
+```
+
+In another terminal:
+
+```bash
+ollama pull qwen3
+export OPENAI_BASE_URL=http://localhost:11434/v1
+go run ./cmd/harness -provider openai -model qwen3 -root . -compact-at 20000 "Which packages does agent import, and what for?"
+```
+
+You should see the tool calls first, on standard error, then the answer as it is written.
+
+- The model has to support tools, which [Ollama's library](https://ollama.com/search?c=tools) lists.
+- Ollama gives small machines a context of only 4,096 tokens, and a file or two fills that. Hence `OLLAMA_CONTEXT_LENGTH`. A larger context takes more memory.
+- `-compact-at` has to be well below that context, because its default is meant for much larger ones.
+
+For OpenAI itself, set `OPENAI_API_KEY` and leave out `OPENAI_BASE_URL`.
 
 ## Limits
 
@@ -64,6 +90,8 @@ make test   # includes 1,000 random runs of the core, checked after every step
 make fuzz   # the SSE parser, for 30 seconds
 make lint
 ```
+
+`make live` has real models call a tool. It is not part of CI, and it costs money unless the server is your own. It tests each provider whose settings it finds: `ANTHROPIC_API_KEY` with `ANTHROPIC_MODEL`, and `OPENAI_BASE_URL` with `OPENAI_MODEL`, plus `OPENAI_API_KEY` if the server wants one.
 
 ## License
 

@@ -92,6 +92,28 @@ State is stored as JSON, so what goes in has to come out the same.
 - **Thinking blocks are dropped.** Current models always think, and the API accepts a conversation with all of its thinking blocks removed, but the model then loses its earlier reasoning after every tool call. Keeping them needs a new kind of message part.
 - `testdata/anthropic` was written by hand from the examples in the API documentation. It is not a recording.
 
+### The OpenAI adapter
+
+Many servers offer the Chat Completions API, and they differ in the details. The adapter follows OpenAI's reference and puts up with the differences that would otherwise break a run.
+
+- **A reply is complete only after `[DONE]`.** The finish reason comes earlier, before the usage.
+- **Tool results become messages of their own**, with the role `tool`, ahead of any text from the same user message. The API has no field for failed calls, so their results start with `Error: `.
+- **Cached tokens are taken out of the prompt count**, because this API includes them in it and `provider.Usage` does not.
+- **`stop` counts as `tool_use` when the reply has tool calls**, since some servers do not tell the two apart. `length` stays `max_tokens`, so calls that were cut off still do not run.
+- **A new id starts a new call**, even at an index that is already in use. Some servers leave the index out.
+- **Errors about credit or spending limits are not retried**, although they come as HTTP 429 like rate limits do.
+- **Refusals and filtered replies are errors**, as with Anthropic.
+- **The limit on a reply is sent as `max_completion_tokens`.** Newer OpenAI models refuse `max_tokens`. A server that knows only the old name may ignore the limit.
+- **Reasoning is dropped**, like thinking blocks are.
+
+### Conformance
+
+`provider/conformance` states what the loop relies on: the same scenarios have to give the same replies, usage, stop reasons and kinds of error, whatever the API behind them. `TestConformance` runs it for both adapters, against replies served from `testdata`, and for the fake, since tests that rely on the fake are worth little if it behaves differently.
+
+The files in `testdata` were written by hand from the API references. They show that the adapters agree with the documentation, not that the documentation agrees with the servers. That is what `make live` is for.
+
+What both adapters must do alike, such as which statuses to retry, is in `internal/wire`.
+
 ## Tools
 
 - **The schema comes from a small reflector**, which knows only what tool input needs. `tool.New` panics on a type it cannot describe, such as `time.Time`, so the mistake shows up when the program starts and not in the middle of a run.
@@ -124,7 +146,7 @@ Known gaps:
 
 - Tokens of a failed attempt are counted only as far as the provider reported them before the failure.
 - A stream that goes quiet while its connection stays up is not a failure, so nothing is retried. Only the context limits that wait.
-- A 429 for a used-up spending limit looks like any other 429, so it takes five attempts to fail.
+- With Anthropic, a 429 for a used-up spending limit looks like any other 429, so it takes five attempts to fail.
 
 ## Driver
 
