@@ -100,7 +100,7 @@ Many servers offer the Chat Completions API, and they differ in the details. The
 - **Tool results become messages of their own**, with the role `tool`, ahead of any text from the same user message. The API has no field for failed calls, so their results start with `Error: `.
 - **Cached tokens are taken out of the prompt count**, because this API includes them in it and `provider.Usage` does not.
 - **`stop` counts as `tool_use` when the reply has tool calls**, since some servers do not tell the two apart. `length` stays `max_tokens`, so calls that were cut off still do not run.
-- **A new id starts a new call**, even at an index that is already in use. Some servers leave the index out.
+- **A new id with a name starts a new call**, even at an index that is already in use, because some servers leave the index out. A new id alone does not, because others send one with every piece of a call.
 - **Errors about credit or spending limits are not retried**, although they come as HTTP 429 like rate limits do.
 - **Refusals and filtered replies are errors**, as with Anthropic.
 - **The limit on a reply is sent as `max_completion_tokens`.** Newer OpenAI models refuse `max_tokens`. A server that knows only the old name may ignore the limit.

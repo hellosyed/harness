@@ -104,6 +104,15 @@ func TestServerDialects(t *testing.T) {
 			},
 			reply(provider.StopToolUse, echo("a", `{"n":1}`), echo("b", `{"n":2}`)),
 		},
+		"a new id with every piece": {
+			[]string{
+				delta(`{"tool_calls":[{"index":0,"id":"a","function":{"name":"echo","arguments":""}}]}`),
+				delta(`{"tool_calls":[{"index":0,"id":"x","function":{"arguments":"{\"n\""}}]}`),
+				delta(`{"tool_calls":[{"index":0,"id":"y","function":{"arguments":":1}"}}]}`),
+				finish("tool_calls"), done,
+			},
+			reply(provider.StopToolUse, echo("a", `{"n":1}`)),
+		},
 		"stop after calls": {
 			[]string{delta(`{"tool_calls":[{"index":0,"id":"a","function":{"name":"echo"}}]}`), finish("stop"), done},
 			reply(provider.StopToolUse, echo("a", `{}`)),

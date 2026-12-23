@@ -130,8 +130,9 @@ func (s *stream) handle(data string) error {
 func (s *stream) emit(ev provider.Event) { s.queue = append(s.queue, ev) }
 
 // toolCall takes in a piece of a tool call. The first piece has the id and the
-// name. Some servers give parallel calls the same index, so another id also
-// starts another call.
+// name. Some servers give parallel calls the same index, so another id with a
+// name also starts another call. An id alone does not, since servers may send a
+// new one with every piece.
 func (s *stream) toolCall(d apiCallDelta) {
 	at := -1
 	for i, c := range s.calls {
@@ -139,7 +140,7 @@ func (s *stream) toolCall(d apiCallDelta) {
 			at = i // the latest one with this index
 		}
 	}
-	if at < 0 || (d.ID != "" && d.ID != s.calls[at].id) {
+	if at < 0 || (d.Function.Name != "" && d.ID != "" && d.ID != s.calls[at].id) {
 		at = len(s.calls)
 		s.calls = append(s.calls, openCall{index: d.Index, id: d.ID})
 		s.emit(provider.ToolCallStart{Index: at, ID: d.ID, Name: d.Function.Name})
