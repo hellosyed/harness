@@ -1,11 +1,11 @@
 package anthropic
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/syedshariq-a/harness/internal/wire"
 	"github.com/syedshariq-a/harness/provider"
 )
 
@@ -59,11 +59,7 @@ func newRequest(req provider.Request) (apiRequest, error) {
 		out.MaxTokens = DefaultMaxTokens
 	}
 	for _, t := range req.Tools {
-		schema := t.InputSchema
-		if len(schema) == 0 {
-			schema = json.RawMessage(`{"type":"object"}`)
-		}
-		out.Tools = append(out.Tools, apiTool{Name: t.Name, Description: t.Description, InputSchema: schema})
+		out.Tools = append(out.Tools, apiTool{Name: t.Name, Description: t.Description, InputSchema: wire.Schema(t)})
 	}
 	for _, m := range req.Messages {
 		msg := apiMessage{Role: m.Role}
@@ -76,7 +72,7 @@ func newRequest(req provider.Request) (apiRequest, error) {
 					msg.Content = append(msg.Content, textBlock{Type: "text", Text: p.Text})
 				}
 			case provider.ToolCall:
-				msg.Content = append(msg.Content, toolUseBlock{Type: "tool_use", ID: p.ID, Name: p.Name, Input: inputObject(p.Input)})
+				msg.Content = append(msg.Content, toolUseBlock{Type: "tool_use", ID: p.ID, Name: p.Name, Input: wire.InputObject(p.Input)})
 			case provider.ToolResult:
 				msg.Content = append(msg.Content, toolResultBlock{Type: "tool_result", ToolUseID: p.CallID, Content: p.Content, IsError: p.IsError})
 			default:
@@ -89,18 +85,4 @@ func newRequest(req provider.Request) (apiRequest, error) {
 		}
 	}
 	return out, nil
-}
-
-// inputObject returns input if it is a JSON object, which is all the API takes.
-// Otherwise it wraps the text the model wrote, so that the model can see its
-// mistake.
-func inputObject(input json.RawMessage) json.RawMessage {
-	if json.Valid(input) && bytes.HasPrefix(bytes.TrimLeft(input, " \t\r\n"), []byte("{")) {
-		return input
-	}
-	wrapped, err := json.Marshal(map[string]string{"invalid_input": string(input)})
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return wrapped
 }

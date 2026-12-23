@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/syedshariq-a/harness/internal/wire"
 	"github.com/syedshariq-a/harness/provider"
 )
 
@@ -52,10 +53,7 @@ func New(apiKey string, opts ...Option) *Client {
 	c := &Client{
 		apiKey:  apiKey,
 		baseURL: DefaultBaseURL,
-		http: &http.Client{
-			// net/http would send the API key along to another host.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		http:    wire.NewHTTPClient(),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -93,12 +91,8 @@ func (c *Client) Stream(ctx context.Context, req provider.Request) (provider.Str
 	return newStream(ctx, resp.Body), nil
 }
 
-// connectionError marks err as retryable, unless the caller gave up.
 func connectionError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("anthropic: %w", err)
-	}
-	return fmt.Errorf("anthropic: %w: %w", provider.ErrRetryable, err)
+	return fmt.Errorf("anthropic: %w", wire.ConnectionError(ctx, err))
 }
 
 type apiError struct {
@@ -111,8 +105,8 @@ func readError(resp *http.Response) error {
 		Status:  resp.StatusCode,
 		Type:    "unknown_error",
 		Message: http.StatusText(resp.StatusCode),
-		final:   resp.Header.Get("X-Should-Retry") == "false",
-		wait:    retryAfter(resp.Header),
+		final:   wire.AskedNotToRetry(resp.Header),
+		wait:    wire.RetryAfter(resp.Header),
 	}
 	var body struct {
 		Error apiError `json:"error"`
