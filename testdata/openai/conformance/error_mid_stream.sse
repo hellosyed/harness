@@ -1,0 +1,15 @@
+: Written by hand from the API reference, not recorded.
+: https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"content":"Hel"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"content":"lo, wö"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"content":"rld."},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"error":{"message":"The server is overloaded","type":"service_unavailable_error","param":null,"code":"server_is_overloaded"}}
+
+data: [DONE]
+

@@ -1,0 +1,27 @@
+: Written by hand from the API reference, not recorded.
+: https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"content":"Let me "},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"content":"look."},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"grep","arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"q\": "}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a b\"}"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"now","arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"id":"call_3","type":"function","function":{"name":"grep","arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"function":{"arguments":"{\"q\":\"<c>\"}"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"tool_calls"}],"usage":null}
+
+data: {"id":"chatcmpl-example","object":"chat.completion.chunk","created":1766448000,"model":"example","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":5,"total_tokens":125,"prompt_tokens_details":{"cached_tokens":90,"cache_write_tokens":20}}}
+
+data: [DONE]
+
