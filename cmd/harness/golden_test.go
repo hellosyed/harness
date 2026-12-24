@@ -140,6 +140,28 @@ func TestLogFiles(t *testing.T) {
 	}
 }
 
+// A mistake in one name must not leave the other file behind, where it would
+// stop the next try.
+func TestFailedStartLeavesNoFiles(t *testing.T) {
+	dir := t.TempDir()
+	first, taken := filepath.Join(dir, "run.jsonl"), filepath.Join(dir, "spans.json")
+	if err := os.WriteFile(taken, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := run(t.Context(), []string{"-root", "testdata/shop", "-transcript", first, "-trace", taken, "x"}, &out, &out,
+		func(string, string) (provider.Provider, error) { return fake.New(fake.Say("hi")), nil })
+	if code != 1 || !strings.Contains(out.String(), "exists") {
+		t.Errorf("exit code %d: %s", code, out.String())
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Errorf("the transcript is still there (%v)", err)
+	}
+	if data, err := os.ReadFile(taken); err != nil || string(data) != "keep" {
+		t.Errorf("the file that was there has %q, %v", data, err)
+	}
+}
+
 type fullDisk struct{}
 
 func (fullDisk) Write([]byte) (int, error) { return 0, os.ErrClosed }
