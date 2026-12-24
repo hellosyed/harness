@@ -38,7 +38,7 @@ func end(reason string) string {
 // env connects the way main does, only with these variables.
 func env(vars map[string]string) connector {
 	return func(name, model string) (provider.Provider, error) {
-		return newProvider(name, model, func(name string) string { return vars[name] })
+		return newProvider(context.Background(), name, model, func(name string) string { return vars[name] })
 	}
 }
 

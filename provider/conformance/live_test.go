@@ -13,6 +13,7 @@ import (
 	"github.com/hellosyed/harness/agent/core"
 	"github.com/hellosyed/harness/provider"
 	"github.com/hellosyed/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider/claudecli"
 	"github.com/hellosyed/harness/provider/openai"
 	"github.com/hellosyed/harness/tool"
 )
@@ -31,6 +32,14 @@ func TestLive(t *testing.T) {
 	}
 	t.Run("anthropic", func(t *testing.T) {
 		testLive(t, anthropic.New(env(t, "ANTHROPIC_API_KEY")), env(t, "ANTHROPIC_MODEL"))
+	})
+	t.Run("claude-cli", func(t *testing.T) {
+		model := env(t, "CLAUDE_CLI_MODEL")
+		c, err := claudecli.New(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		testLive(t, c, model)
 	})
 	t.Run("openai", func(t *testing.T) {
 		url := env(t, "OPENAI_BASE_URL")

@@ -119,13 +119,25 @@ Many servers offer the Chat Completions API, and they differ in the details. The
 - **The limit on a reply is sent as `max_completion_tokens`.** Newer OpenAI models refuse `max_tokens`. A server that knows only the old name may ignore the limit.
 - **Reasoning is dropped.** The API has no field to send it back in.
 
+### The Claude Code adapter
+
+`provider/claudecli` starts `claude --print` once per model call, so that a run can use the Claude plan that Claude Code is logged in to.
+
+- **The loop stays here.** Claude Code's own tools, settings, memory and MCP servers are off. It cannot hand a tool call to another program, so the model describes its calls in structured output, and the adapter turns them into events.
+- **The conversation goes in as JSON on standard input.** A tool result cannot pass for a message that way, and other users of the machine cannot see it, as they could an argument. The system prompt and the tool list are arguments.
+- **Only a plan login is accepted**, and variables that would select an API key or a cloud account are not passed on.
+- **Errors are not retried.** Claude Code retries by itself, and a used-up plan stays used up. A reply that is cut off at the token limit is an error too, because Claude Code returns none of it.
+- **It does not pass the conformance tests**, which want text in pieces and a reply when the token limit is reached. It has tests of its own.
+- **Thinking is dropped**, since there is no way to send it back.
+- **Usage includes what Claude Code adds to the prompt**, and any retries of its own.
+
 ### Conformance
 
-`provider/conformance` states what the loop relies on: the same scenarios have to give the same replies, usage, stop reasons and kinds of error, whatever the API behind them. `TestConformance` runs it for both adapters, against replies served from `testdata`, and for the fake, since tests that rely on the fake are worth little if it behaves differently.
+`provider/conformance` states what the loop relies on: the same scenarios have to give the same replies, usage, stop reasons and kinds of error, whatever the API behind them. `TestConformance` runs it for both API adapters, against replies served from `testdata`, and for the fake, since tests that rely on the fake are worth little if it behaves differently.
 
 The files in `testdata` were written by hand from the API references. They show that the adapters agree with the documentation, not that the documentation agrees with the servers. That is what `make live` is for.
 
-What both adapters must do alike, such as which statuses to retry, is in `internal/wire`.
+What both API adapters must do alike, such as which statuses to retry, is in `internal/wire`.
 
 ## Tools
 

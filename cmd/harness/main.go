@@ -19,6 +19,7 @@ import (
 	"github.com/hellosyed/harness/agent/core"
 	"github.com/hellosyed/harness/provider"
 	"github.com/hellosyed/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider/claudecli"
 	"github.com/hellosyed/harness/provider/openai"
 	"github.com/hellosyed/harness/tool"
 	"github.com/hellosyed/harness/tool/builtin"
@@ -32,7 +33,7 @@ const defaultSystem = "You answer questions about the files in a directory, whic
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, func(name, model string) (provider.Provider, error) {
-		return newProvider(name, model, os.Getenv)
+		return newProvider(ctx, name, model, os.Getenv)
 	})
 	stop()
 	os.Exit(code)
@@ -44,8 +45,8 @@ type connector func(name, model string) (provider.Provider, error)
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, connect connector) (code int) {
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	backend := flags.String("provider", "anthropic", "API to use: anthropic, or openai for any server with Chat Completions")
-	model := flags.String("model", "", "model to use, by default "+defaultModel+" with anthropic")
+	backend := flags.String("provider", "anthropic", "what to use: anthropic, openai for any server with Chat Completions, or claude-cli for the Claude plan that Claude Code is logged in to")
+	model := flags.String("model", "", "model to use, by default "+defaultModel+" with anthropic and claude-cli")
 	system := flags.String("system", defaultSystem, "system prompt")
 	dir := flags.String("root", ".", "directory the agent can read; what it reads is sent to the model")
 	maxTurns := flags.Int("max-turns", 20, "most model calls to make, 0 for no limit")
@@ -61,6 +62,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, connect c
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: harness [flags] prompt")
 		fmt.Fprintln(stderr, "\nNeeds an API key in ANTHROPIC_API_KEY or OPENAI_API_KEY, depending on -provider.")
+		fmt.Fprintln(stderr, "-provider claude-cli needs none: it runs the claude command, on your Claude plan.")
 		fmt.Fprintln(stderr, "ANTHROPIC_BASE_URL and OPENAI_BASE_URL select another server. For the latter, the key is optional.\n\nFlags:")
 		flags.PrintDefaults()
 	}
@@ -75,7 +77,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, connect c
 		flags.Usage()
 		return 2
 	}
-	if *model == "" && *backend == "anthropic" {
+	if *model == "" && (*backend == "anthropic" || *backend == "claude-cli") {
 		*model = defaultModel
 	}
 	llm, err := connect(*backend, *model)
@@ -134,7 +136,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, connect c
 
 // newProvider connects to the API called name, with settings from the
 // environment.
-func newProvider(name, model string, getenv func(string) string) (provider.Provider, error) {
+func newProvider(ctx context.Context, name, model string, getenv func(string) string) (provider.Provider, error) {
 	switch name {
 	case "anthropic":
 		key, url := getenv("ANTHROPIC_API_KEY"), getenv("ANTHROPIC_BASE_URL")
@@ -157,6 +159,8 @@ func newProvider(name, model string, getenv func(string) string) (provider.Provi
 			url = openai.DefaultBaseURL
 		}
 		return openai.New(key, openai.WithBaseURL(url)), nil
+	case "claude-cli":
+		return claudecli.New(ctx)
 	default:
 		return nil, fmt.Errorf("unknown provider %q", name)
 	}
