@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hellosyed/harness/provider"
 )
 
 const (
@@ -33,10 +35,15 @@ func end(reason string) string {
 	return fmt.Sprintf("event: message_delta\ndata: {\"delta\":{\"stop_reason\":%q}}\n\n", reason) + tail
 }
 
-func env(url string) func(string) string {
-	return func(name string) string {
-		return map[string]string{"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": url}[name]
+// env connects the way main does, only with these variables.
+func env(vars map[string]string) connector {
+	return func(name, model string) (provider.Provider, error) {
+		return newProvider(name, model, func(name string) string { return vars[name] })
 	}
+}
+
+func anthropicAt(url string) connector {
+	return env(map[string]string{"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": url})
 }
 
 // serve answers each request with the next reply.
@@ -79,7 +86,7 @@ func TestTextIsPrintedAsItArrives(t *testing.T) {
 	var stderr bytes.Buffer
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"hi"}, w, &stderr, env(srv.URL))
+		code <- run(ctx, []string{"hi"}, w, &stderr, anthropicAt(srv.URL))
 		_ = w.Close()
 	}()
 	first := make([]byte, len("first"))
@@ -154,7 +161,7 @@ func TestRun(t *testing.T) {
 		"asked usage": {args: []string{"-h"}, stderr: "Usage:"},
 	} {
 		var stdout, stderr bytes.Buffer
-		code := run(t.Context(), tc.args, &stdout, &stderr, env(serve(t, tc.replies...)))
+		code := run(t.Context(), tc.args, &stdout, &stderr, anthropicAt(serve(t, tc.replies...)))
 		if code != tc.code || stdout.String() != tc.stdout || !strings.Contains(stderr.String(), tc.stderr) {
 			t.Errorf("%s: exit code %d\nstdout: %q\nstderr: %q", name, code, stdout.String(), stderr.String())
 		}
@@ -169,7 +176,7 @@ func TestMissingSettings(t *testing.T) {
 		`"nope"`:            {"-provider", "nope", "x"},
 	} {
 		var stdout, stderr bytes.Buffer
-		code := run(t.Context(), args, &stdout, &stderr, func(string) string { return "" })
+		code := run(t.Context(), args, &stdout, &stderr, env(nil))
 		if code != 2 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("%v: exit code %d, stderr %q", args, code, stderr.String())
 		}
@@ -188,10 +195,9 @@ func TestOpenAI(t *testing.T) {
 	url := serve(t,
 		chunk(`{"tool_calls":[{"id":"a","function":{"name":"read_file","arguments":"{\"path\":\"note\"}"}}]}`, "tool_calls")+"data: [DONE]\n\n",
 		chunk(`{"content":"It says hi."}`, "stop")+"data: [DONE]\n\n")
-	getenv := func(name string) string { return map[string]string{"OPENAI_BASE_URL": url}[name] }
 
 	var stdout, stderr bytes.Buffer
-	code := run(t.Context(), []string{"-provider", "openai", "-model", "m", "x"}, &stdout, &stderr, getenv)
+	code := run(t.Context(), []string{"-provider", "openai", "-model", "m", "x"}, &stdout, &stderr, env(map[string]string{"OPENAI_BASE_URL": url}))
 	if code != 0 || stdout.String() != "It says hi.\n" || !strings.Contains(stderr.String(), "[read_file]") {
 		t.Errorf("exit code %d\nstdout: %q\nstderr: %q", code, stdout.String(), stderr.String())
 	}

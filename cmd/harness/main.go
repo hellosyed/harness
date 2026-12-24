@@ -31,12 +31,17 @@ const defaultSystem = "You answer questions about the files in a directory, whic
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, func(name, model string) (provider.Provider, error) {
+		return newProvider(name, model, os.Getenv)
+	})
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+// connector returns the provider called name, set up for model.
+type connector func(name, model string) (provider.Provider, error)
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, connect connector) (code int) {
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	backend := flags.String("provider", "anthropic", "API to use: anthropic, or openai for any server with Chat Completions")
@@ -51,6 +56,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	timeout := flags.Duration("timeout", 0, "most time for the run, such as 5m, 0 for no limit")
 	compactAt := flags.Int64("compact-at", 150_000, "shorten the conversation when it is over this many tokens, 0 for never")
 	keepTurns := flags.Int("keep-turns", 3, "latest turns that shortening leaves alone, at least 1")
+	transcriptFile := flags.String("transcript", "", "new file to write the messages and events of the run to, as JSON Lines")
+	traceFile := flags.String("trace", "", "new file to write OpenTelemetry spans to, as JSON")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: harness [flags] prompt")
 		fmt.Fprintln(stderr, "\nNeeds an API key in ANTHROPIC_API_KEY or OPENAI_API_KEY, depending on -provider.")
@@ -71,7 +78,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	if *model == "" && *backend == "anthropic" {
 		*model = defaultModel
 	}
-	llm, err := newProvider(*backend, *model, getenv)
+	llm, err := connect(*backend, *model)
 	if err != nil {
 		fmt.Fprintln(stderr, "harness:", err)
 		return 2
@@ -99,7 +106,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		CompactAt: *compactAt, KeepTurns: *keepTurns,
 	}
 	out := &printer{stdout: stdout, stderr: stderr}
-	res, err := agent.Run(ctx, cfg, llm, tools, prompt, agent.WithObserver(out))
+	opts := []agent.Option{agent.WithObserver(out)}
+	logs, err := openLogs(*transcriptFile, *traceFile)
+	if err != nil {
+		fmt.Fprintln(stderr, "harness:", err)
+		return 1
+	}
+	// The answer is worth having without the logs, but whoever asked for them
+	// has to know that they are incomplete.
+	defer func() {
+		if err := logs.close(); err != nil {
+			fmt.Fprintln(stderr, "harness:", err)
+			code = 1
+		}
+	}()
+	res, err := agent.Run(ctx, cfg, llm, tools, prompt, append(opts, logs.options...)...)
 	out.endLine()
 	if err != nil {
 		fmt.Fprintln(stderr, "harness:", err)

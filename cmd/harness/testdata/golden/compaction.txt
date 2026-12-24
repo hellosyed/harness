@@ -1,0 +1,13 @@
+I'll check what the docs say and where the code sets the limit.
+[read_file] "{\"path\":\"README.md\"}"
+[grep] "{\"pattern\":\"MaxUpload\"}"
+The two disagree, so I'll look at the code itself.
+[read_file] "{\"path\":\"server/limits.go\"}"
+[read_file] "{\"path\":\"server/uploads.go\"}"
+[read_file] "{\"path\":\"server/uploads.go\"}" failed: "statat server/uploads.go: no such file or directory"
+That file is called upload.go.
+[read_file] "{\"path\":\"server/upload.go\"}"
+harness: replaced the older part of the conversation by a summary
+The real limit is 8 MB: server/limits.go sets MaxUpload to 8 << 20, and server/upload.go enforces it.
+
+README.md says 5 MB, which is out of date.
