@@ -77,13 +77,12 @@ func New(ctx context.Context) (*Client, error) {
 }
 
 // planEnv leaves out what would make Claude Code use an API key or a cloud
-// account instead of the plan. It also leaves out the email address that the
-// Claude app sets, because Claude Code would put it in the prompt.
+// account instead of the plan.
 func planEnv(environ []string) []string {
 	var env []string
 	for _, entry := range environ {
 		if !strings.HasPrefix(entry, "ANTHROPIC_") && !strings.HasPrefix(entry, "CLAUDE_CODE_USE_") &&
-			!strings.HasPrefix(entry, "AWS_BEARER_TOKEN_BEDROCK=") && !strings.HasPrefix(entry, "CLAUDE_CODE_USER_EMAIL=") {
+			!strings.HasPrefix(entry, "AWS_BEARER_TOKEN_BEDROCK=") {
 			env = append(env, entry)
 		}
 	}

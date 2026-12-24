@@ -72,6 +72,7 @@ go run ./cmd/harness -provider claude-cli -root . "How does the agent decide whi
 
 - Each model call starts your own `claude` command with its tools off. The loop and the tools are still those of harness, and it never reads your login. [Runs like this count towards the limits of your plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 - It refuses a login that isn't a plan, and hides `ANTHROPIC_API_KEY` from Claude Code, so that no key is billed by accident. If you turned on extra usage for your plan, going past its limits can still cost money.
+- **The email address of your Claude account is in every prompt.** Claude Code adds it, with no documented setting against it, so it can also turn up in an answer or a transcript.
 - Text arrives one reply at a time instead of word by word, and the model's thinking isn't kept between turns.
 - It's meant for your own use on your own machine. Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) running other people's requests through a plan, so use an API key for anything shared.
 
