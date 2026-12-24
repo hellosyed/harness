@@ -78,6 +78,16 @@ State is stored as JSON, so what goes in has to come out the same.
 - Tool input and tool schemas are stored as JSON strings, not inlined. `encoding/json` refuses to inline malformed JSON, which a model can produce, and rewrites the whitespace and escapes of valid JSON.
 - JSON strings hold only valid UTF-8. The driver replaces invalid bytes in tool output before it reaches the state.
 
+### Transcript files
+
+`transcript.Writer` is an observer that writes JSON Lines: one entry per line, with the same rule that its only key names its type.
+
+- **Each line is written at once**, without a buffer. A crash costs at most the last line, and `Read` returns everything before a line that is cut off, along with an error.
+- **After a failed write nothing more is written.** A transcript with a gap would look complete.
+- **Text pieces and tool progress are left out**, because the messages that follow contain them.
+- **Errors are stored as text**, so only what they say survives.
+- **There are no times in it.** Traces have those, and without them two runs of a scripted model give the same file, byte for byte.
+
 ## Streaming
 
 - **The SSE parser follows the WHATWG standard**, apart from the `id` and `retry` fields, which only matter for reconnecting. It hands over an event as soon as its blank line is complete, and never waits to see whether an LF follows a CR. An event may take up to 4 MB.
