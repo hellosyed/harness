@@ -161,6 +161,26 @@ Known gaps:
 - A stream that goes quiet while its connection stays up is not a failure, so nothing is retried. Only the context limits that wait.
 - With Anthropic, a 429 for a used-up spending limit looks like any other 429, so it takes five attempts to fail.
 
+## Tracing
+
+`WithTracerProvider` records a run as OpenTelemetry spans. Without it nothing is recorded, not even through OpenTelemetry's global provider.
+
+```text
+invoke_agent
+  turn
+    chat MODEL
+    execute_tool NAME
+  chat MODEL            a summary, which belongs to no turn
+```
+
+- **Names and attributes follow OpenTelemetry's conventions for generative AI**, apart from `turn`, which they do not cover. They are still in development and may change.
+- **Nothing that was said, read or passed to a tool is recorded**, and neither are error messages, which can quote it. Spans have only a kind of error. Transcripts are the place for content.
+- **A model call is one span, whatever the number of attempts.** Failed attempts are events on it, and their tokens count towards it. That way the tokens of the calls add up to those of the run.
+- **Input tokens include cached ones**, as the conventions ask. `provider.Usage` counts them apart.
+- **A tool gets the context of its own span**, so spans that it starts are placed below it.
+- **The name of the provider comes from an optional `Name` method.** Nothing else needs it, so it is not part of `provider.Provider`.
+- OpenTelemetry stays at v1.46.0, because later releases need Go 1.26.
+
 ## Driver
 
 - `provider.Collect` assembles a stream into a reply. On failure it returns nothing but the usage so far, so no part of a failed reply can reach the transcript. A stream that ends without a stop reason is a failure.

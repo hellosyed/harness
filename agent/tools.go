@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hellosyed/harness/provider"
@@ -31,6 +32,7 @@ const (
 type toolRunner struct {
 	tools     *tool.Registry
 	observer  Observer
+	tracer    trace.Tracer
 	outputCap int
 
 	// Calls in progress. Between batches these count tools that did not stop
@@ -67,6 +69,8 @@ func (r *toolRunner) run(ctx context.Context, calls []provider.ToolCall) []provi
 }
 
 func (r *toolRunner) call(ctx context.Context, call provider.ToolCall) provider.ToolResult {
+	ctx, span := r.startToolSpan(ctx, call)
+	defer span.End()
 	res, err := r.try(ctx, call)
 	if err != nil {
 		res = tool.Result{Content: err.Error(), IsError: true}
@@ -75,6 +79,13 @@ func (r *toolRunner) call(ctx context.Context, call provider.ToolCall) provider.
 		CallID:  call.ID,
 		Content: limit(res.Content, r.outputCap),
 		IsError: res.IsError,
+	}
+	if res.IsError {
+		kind := "tool_error"
+		if known := errorType(err); known != otherError {
+			kind = known
+		}
+		failSpan(span, kind)
 	}
 	r.observer.OnEvent(ToolEnd{Call: call, Result: result})
 	return result
@@ -156,7 +167,10 @@ func (r *toolRunner) try(ctx context.Context, call provider.ToolCall) (tool.Resu
 	return tool.Result{}, timeoutError(timeout)
 }
 
-func timeoutError(d time.Duration) error { return fmt.Errorf("timed out after %v", d) }
+type timeoutError time.Duration
+
+func (e timeoutError) Error() string   { return fmt.Sprintf("timed out after %v", time.Duration(e)) }
+func (timeoutError) ErrorType() string { return "timeout" }
 
 // limit cuts s to at most n bytes and notes how much is missing. It also
 // replaces invalid UTF-8: tools can return any bytes, but a transcript is

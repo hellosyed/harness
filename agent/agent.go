@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/hellosyed/harness/agent/core"
 	"github.com/hellosyed/harness/provider"
 	"github.com/hellosyed/harness/retry"
@@ -42,6 +45,7 @@ type options struct {
 	outputCap int
 	retry     retry.Policy
 	clock     retry.Clock
+	tracer    trace.Tracer
 }
 
 // DefaultOutputCap is the most bytes of a tool result that the model gets to
@@ -78,7 +82,7 @@ func WithObserver(obs Observer) Option {
 // errors.Is can match. To limit the time a run takes, give ctx a deadline. The
 // Result is never nil, even with an error.
 func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.Registry, prompt string, opts ...Option) (*Result, error) {
-	o := options{outputCap: DefaultOutputCap, clock: retry.RealClock{}}
+	o := options{outputCap: DefaultOutputCap, clock: retry.RealClock{}, tracer: noop.NewTracerProvider().Tracer("")}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -89,9 +93,12 @@ func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.
 		cfg:      cfg,
 		provider: p,
 		observer: observer,
-		tools:    &toolRunner{tools: tools, observer: observer, outputCap: o.outputCap},
+		tools:    &toolRunner{tools: tools, observer: observer, tracer: o.tracer, outputCap: o.outputCap},
 	}
+	ctx, span := r.startRunSpan(ctx)
 	res, err := r.loop(ctx, prompt)
+	setUsage(span, res.Usage, res.Stop)
+	endSpan(span, err)
 	observer.OnEvent(Done{Result: res, Err: err})
 	return res, err
 }
@@ -115,6 +122,9 @@ func (r *run) result() *Result {
 
 func (r *run) loop(ctx context.Context, prompt string) (*Result, error) {
 	var input core.Input = core.Start{Prompt: prompt}
+	// A turn is a model call and the tools it asks for.
+	turnCtx, turn := ctx, trace.SpanFromContext(context.Background())
+	defer func() { turn.End() }()
 	for {
 		next, effect, err := core.Next(r.cfg, r.state, input)
 		if err != nil {
@@ -126,17 +136,23 @@ func (r *run) loop(ctx context.Context, prompt string) (*Result, error) {
 			r.onEffect(effect)
 		}
 
+		if _, ok := effect.(core.RunTools); !ok {
+			turn.End()
+		}
+
 		switch effect := effect.(type) {
 		case core.CallModel:
+			turnCtx, turn = r.startTurnSpan(ctx)
 			r.observer.OnEvent(TurnStart{Turn: r.state.Turn + 1})
-			reply, wasted, err := r.call(ctx, effect.Request, r.observer)
+			reply, wasted, err := r.call(turnCtx, effect.Request, r.observer)
 			if err != nil {
+				failSpan(turn, errorType(err))
 				return r.result(), fmt.Errorf("agent: model call %d: %w", r.state.Turn+1, err)
 			}
 			r.stop = reply.Stop
 			input = core.ModelResult{Message: reply.Message, Usage: reply.Usage, Stop: reply.Stop, Wasted: wasted}
 		case core.RunTools:
-			input = core.ToolResults{Results: r.tools.run(ctx, effect.Calls)}
+			input = core.ToolResults{Results: r.tools.run(turnCtx, effect.Calls)}
 		case core.Compact:
 			// The summary is not part of the answer, so its text is not reported
 			// as if it were.
@@ -177,10 +193,18 @@ func (r *run) finish(ctx context.Context, done core.Done) (*Result, error) {
 // call makes a model call and also returns what its failed attempts used. If
 // all of them fail, it adds that to the usage of the run itself.
 func (r *run) call(ctx context.Context, req provider.Request, obs Observer) (reply provider.Reply, wasted provider.Usage, err error) {
+	ctx, span := r.startModelSpan(ctx, req)
+	defer func() {
+		setUsage(span, reply.Usage.Add(wasted), reply.Stop)
+		endSpan(span, err)
+	}()
 	// An attempt covers the whole reply, so one that fails halfway leaves nothing
 	// behind but its usage.
 	reply, err = retry.Do(ctx, r.retry, r.clock,
-		func(f retry.Failure) { r.observer.OnEvent(Retry(f)) },
+		func(f retry.Failure) {
+			addRetry(span, f)
+			r.observer.OnEvent(Retry(f))
+		},
 		func() (provider.Reply, error) {
 			reply, err := callModel(ctx, r.provider, req, obs)
 			if err != nil {

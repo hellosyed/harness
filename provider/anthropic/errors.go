@@ -35,6 +35,9 @@ func (e *Error) Is(target error) bool {
 	return target == provider.ErrRetryable && !e.final && wire.Retryable(e.Status)
 }
 
+// ErrorType returns the kind of error, for use in traces.
+func (e *Error) ErrorType() string { return e.Type }
+
 // RetryAfter returns how long the API asked to wait before the next attempt, or
 // 0 if it did not say.
 func (e *Error) RetryAfter() time.Duration { return e.wait }

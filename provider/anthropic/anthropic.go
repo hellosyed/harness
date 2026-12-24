@@ -61,6 +61,9 @@ func New(apiKey string, opts ...Option) *Client {
 	return c
 }
 
+// Name returns what OpenTelemetry calls this API.
+func (c *Client) Name() string { return "anthropic" }
+
 // Stream implements provider.Provider.
 func (c *Client) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {
 	r, err := newRequest(req)

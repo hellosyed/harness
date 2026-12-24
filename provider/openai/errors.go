@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,18 @@ func (e *Error) Error() string {
 // Is makes errors that may go away match provider.ErrRetryable.
 func (e *Error) Is(target error) bool {
 	return target == provider.ErrRetryable && !e.final && wire.Retryable(e.Status)
+}
+
+// ErrorType returns the kind of error, for use in traces.
+func (e *Error) ErrorType() string {
+	switch {
+	case e.Code != "":
+		return e.Code
+	case e.Type == "" && e.Status != 0:
+		return strconv.Itoa(e.Status)
+	default:
+		return e.Type
+	}
 }
 
 // RetryAfter returns how long the server asked to wait before the next attempt,
