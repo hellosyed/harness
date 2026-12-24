@@ -295,3 +295,42 @@ func TestEventsMatchTheResult(t *testing.T) {
 		}
 	}
 }
+
+// retrying is a provider that made every call twice by itself.
+type retrying struct{ provider.Provider }
+
+func (p retrying) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {
+	s, err := p.Provider.Stream(ctx, req)
+	return &retryingStream{Stream: s}, err
+}
+
+type retryingStream struct {
+	provider.Stream
+	told bool
+}
+
+func (s *retryingStream) Next() (provider.Event, error) {
+	if !s.told {
+		s.told = true
+		return provider.Wasted{Usage: provider.Usage{Input: 1000}}, nil
+	}
+	return s.Stream.Next()
+}
+
+// Such attempts cost tokens, but they do not fill the context, so they must not
+// lead to a summary.
+func TestProviderRetriesDoNotFillTheContext(t *testing.T) {
+	first, second, last := fake.Call(echoCall("1", "hi")), fake.Call(echoCall("2", "hi")), fake.Say("done")
+	first.Usage, second.Usage, last.Usage = provider.Usage{Input: 600}, provider.Usage{Input: 700}, provider.Usage{Input: 800}
+	model := fake.New(first, second, last)
+	res, err := Run(t.Context(), core.Config{Model: "m", CompactAt: 1500, KeepTurns: 1}, retrying{model}, registry(t, builtin.Echo()), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(model.Requests()); n != 3 {
+		t.Errorf("%d model calls, want 3 and no summary", n)
+	}
+	if want := (provider.Usage{Input: 2100 + 3000}); res.Usage != want {
+		t.Errorf("got usage %+v, want %+v", res.Usage, want)
+	}
+}

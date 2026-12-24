@@ -11,11 +11,13 @@ type Reply struct {
 	Message Message    `json:"message"`
 	Usage   Usage      `json:"usage"`
 	Stop    StopReason `json:"stop"`
+	// Wasted is what the provider's own failed attempts used, on top of Usage.
+	Wasted Usage `json:"wasted,omitzero"`
 }
 
 // Collect reads s to its end and assembles the reply. On error the
 // message is empty, so that a failed attempt cannot leak into a transcript, but
-// Usage still says what the attempt had used by then.
+// Usage and Wasted still say what the attempt had used by then.
 // It does not close s.
 func Collect(s Stream) (Reply, error) {
 	var (
@@ -27,13 +29,13 @@ func Collect(s Stream) (Reply, error) {
 		ev, err := s.Next()
 		if errors.Is(err, io.EOF) {
 			if reply.Stop == "" || len(open) > 0 {
-				return Reply{Usage: reply.Usage}, ErrIncompleteStream
+				return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, ErrIncompleteStream
 			}
 			reply.Message.Parts = parts
 			return reply, nil
 		}
 		if err != nil {
-			return Reply{Usage: reply.Usage}, err
+			return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, err
 		}
 
 		switch ev := ev.(type) {
@@ -49,14 +51,14 @@ func Collect(s Stream) (Reply, error) {
 			parts = append(parts, ev)
 		case ToolCallStart:
 			if _, ok := open[ev.Index]; ok {
-				return Reply{Usage: reply.Usage}, errors.New("provider: tool call started twice")
+				return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, errors.New("provider: tool call started twice")
 			}
 			open[ev.Index] = len(parts)
 			parts = append(parts, ToolCall{ID: ev.ID, Name: ev.Name})
 		case ToolArgsDelta:
 			at, ok := open[ev.Index]
 			if !ok {
-				return Reply{Usage: reply.Usage}, errors.New("provider: tool input outside a tool call")
+				return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, errors.New("provider: tool input outside a tool call")
 			}
 			call := parts[at].(ToolCall)
 			call.Input = append(call.Input, ev.JSON...)
@@ -64,7 +66,7 @@ func Collect(s Stream) (Reply, error) {
 		case ToolCallEnd:
 			at, ok := open[ev.Index]
 			if !ok {
-				return Reply{Usage: reply.Usage}, errors.New("provider: tool call ended without a start")
+				return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, errors.New("provider: tool call ended without a start")
 			}
 			// A tool without parameters may be called with no input at all.
 			if call := parts[at].(ToolCall); len(call.Input) == 0 {
@@ -74,10 +76,12 @@ func Collect(s Stream) (Reply, error) {
 			delete(open, ev.Index)
 		case Usage:
 			reply.Usage = ev
+		case Wasted:
+			reply.Wasted = ev.Usage
 		case Stop:
 			reply.Stop = ev.Reason
 		default:
-			return Reply{Usage: reply.Usage}, errors.New("provider: unknown event type")
+			return Reply{Usage: reply.Usage, Wasted: reply.Wasted}, errors.New("provider: unknown event type")
 		}
 	}
 }
