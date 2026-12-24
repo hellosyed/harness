@@ -4,6 +4,7 @@
 
 - `-provider claude-cli` runs on your Claude plan through the Claude Code command, without an API key.
 - The loop has been run with a live model for the first time, through this provider: tool calls, parallel tools and compaction. The API adapters have still not been.
+- `-transcript` no longer leaves an empty file behind when the `-trace` file cannot be created.
 
 ## v0.1.0
 

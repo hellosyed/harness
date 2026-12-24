@@ -24,9 +24,14 @@ type logs struct {
 // openLogs creates the files, each unless its name is empty.
 func openLogs(transcriptFile, traceFile string) (_ *logs, err error) {
 	l := &logs{}
+	var created []string
 	defer func() {
 		if err != nil {
 			_ = l.close()
+			// Left behind, they would be in the way of the next try.
+			for _, name := range created {
+				_ = os.Remove(name)
+			}
 		}
 	}()
 	if transcriptFile != "" {
@@ -34,6 +39,7 @@ func openLogs(transcriptFile, traceFile string) (_ *logs, err error) {
 		if err != nil {
 			return nil, err
 		}
+		created = append(created, transcriptFile)
 		w := transcript.NewWriter(f)
 		l.options = append(l.options, agent.WithObserver(w))
 		l.closers = append(l.closers, func() error { return errors.Join(w.Err(), f.Close()) })
@@ -43,6 +49,7 @@ func openLogs(transcriptFile, traceFile string) (_ *logs, err error) {
 		if err != nil {
 			return nil, err
 		}
+		created = append(created, traceFile)
 		w := &firstError{w: f}
 		l.closers = append(l.closers, func() error { return errors.Join(w.err, f.Close()) })
 		exporter, err := stdouttrace.New(stdouttrace.WithWriter(w))
