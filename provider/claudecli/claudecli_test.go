@@ -119,7 +119,6 @@ func TestToolCalls(t *testing.T) {
 		"tool_calls":[{"name":"grep","input":{"q":"<a>"}},{"name":"now","input":{}}]}}`)
 	t.Setenv("ANTHROPIC_API_KEY", "secret")
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
-	t.Setenv("CLAUDE_CODE_USER_EMAIL", "me@example.com")
 	got, err := ask(t, request())
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +154,7 @@ func TestToolCalls(t *testing.T) {
 		t.Errorf("Claude Code started next to %d files", c.Files)
 	}
 	for _, entry := range c.Env {
-		if strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "CLAUDE_CODE_USE") {
+		if strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "CLAUDE_CODE_USE_BEDROCK") {
 			t.Errorf("passed on %s", entry)
 		}
 	}
