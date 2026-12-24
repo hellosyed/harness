@@ -21,7 +21,7 @@ README.md says 5 MB, which is out of date.
 
 This is the output of a test, [`TestGoldenCLI`](cmd/harness/golden_test.go). The tools and the loop are real, but **the model's replies are scripted**. The calls that a reply asks for together run in parallel, the one that fails becomes a result the model can react to, and the low `-compact-at` forces a summary.
 
-**Status:** v0.1.0. It is tested against scripted replies and replies written by hand from the API documentation. Since v0.1.0, the loop has also been run with Claude through [Claude Code](#with-a-claude-plan). **The two API adapters have not been run against a live model yet.**
+**Status:** v0.2.0. It is tested against scripted replies and replies written by hand from the API documentation. The loop has also been run with Claude through [Claude Code](#with-a-claude-plan). **The two API adapters have not been run against a live model yet.**
 
 ## Design decisions
 
