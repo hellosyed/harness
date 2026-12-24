@@ -21,7 +21,7 @@ README.md says 5 MB, which is out of date.
 
 This is the output of a test, [`TestGoldenCLI`](cmd/harness/golden_test.go). The tools and the loop are real, but **the model's replies are scripted**. The calls that a reply asks for together run in parallel, the one that fails becomes a result the model can react to, and the low `-compact-at` forces a summary.
 
-**Status:** v0.1.0. It is tested against scripted replies and replies written by hand from the API documentation. **It has not been run against a live model yet.**
+**Status:** v0.1.0. It is tested against scripted replies and replies written by hand from the API documentation. Since v0.1.0, the loop has also been run with Claude through [Claude Code](#with-a-claude-plan). **The two API adapters have not been run against a live model yet.**
 
 ## Design decisions
 
@@ -45,7 +45,8 @@ This is the output of a test, [`TestGoldenCLI`](cmd/harness/golden_test.go). The
 | `retry` | Backoff with jitter, and the clock that tests replace |
 | `provider/anthropic` | The Anthropic Messages API over plain HTTP |
 | `provider/openai` | The OpenAI Chat Completions API, which Ollama and vLLM offer too |
-| `provider/conformance` | The tests that every provider has to pass |
+| `provider/claudecli` | Claude on your Claude plan, through the Claude Code command |
+| `provider/conformance` | The tests that every API adapter has to pass |
 | `provider/fake` | A scripted model for tests |
 | `sse` | A server-sent events parser |
 | `cmd/harness` | The command line agent |
@@ -60,6 +61,19 @@ go run ./cmd/harness -root . "How does the agent decide which tools run in paral
 ```
 
 The answer is printed as it arrives. If a reply breaks off, a note on standard error says so and the reply starts over, which leaves the first part of it on the screen. The agent can read the files below `-root` but not change them, and what it reads is sent to the model. That includes hidden and gitignored files, such as `.env`.
+
+### With a Claude plan
+
+If [Claude Code](https://code.claude.com/docs/en/setup) is installed and logged in with a plan such as Pro or Max, no API key is needed:
+
+```bash
+go run ./cmd/harness -provider claude-cli -root . "How does the agent decide which tools run in parallel?"
+```
+
+- Each model call starts your own `claude` command with its tools off. The loop and the tools are still those of harness, and it never reads your login. [Runs like this count towards the limits of your plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
+- It refuses a login that isn't a plan, and hides `ANTHROPIC_API_KEY` from Claude Code, so that no key is billed by accident. If you turned on extra usage for your plan, going past its limits can still cost money.
+- Text arrives one reply at a time instead of word by word, and the model's thinking isn't kept between turns.
+- It's meant for your own use on your own machine. Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) running other people's requests through a plan, so use an API key for anything shared.
 
 ### With a local model
 
@@ -133,7 +147,7 @@ The input schema comes from the struct, and input that does not match it never r
 
 ## Limits
 
-- **Two providers**: the Anthropic Messages API and OpenAI's Chat Completions API.
+- **Three providers**: the Anthropic Messages API, OpenAI's Chat Completions API, and Claude Code with a Claude plan.
 - **Thinking is kept only with Anthropic.** It is sent back to the model but not shown. Other models lose their reasoning after each reply.
 - **No MCP client**, and no image or file inputs.
 - **No prompt caching with Anthropic**: the adapter does not ask for it, so every turn pays for the whole conversation.
@@ -151,10 +165,10 @@ make lint
 
 - **Property tests** play 1,000 random runs of the core and check after every step that calls and results are paired, that no limit is passed by more than one turn, and that thinking is only sent back after the exact messages it was first produced from. Another 1,000 check that the same input always gives the same output.
 - **Fuzzing** cuts event streams into arbitrary pieces, which must never change what the parser makes of them.
-- **Conformance tests** put every provider through the same scenarios.
+- **Conformance tests** put every API adapter through the same scenarios.
 - **Golden files** hold the output of the command line. `go test ./cmd/harness -update` rewrites them.
 
-`make live` has real models call a tool. It is not part of CI, and it costs money unless the server is your own. It tests each provider whose settings it finds: `ANTHROPIC_API_KEY` with `ANTHROPIC_MODEL`, and `OPENAI_BASE_URL` with `OPENAI_MODEL`, plus `OPENAI_API_KEY` if the server wants one.
+`make live` has real models call a tool. It is not part of CI, and it costs money unless the server is your own. It tests each provider whose settings it finds: `ANTHROPIC_API_KEY` with `ANTHROPIC_MODEL`, and `OPENAI_BASE_URL` with `OPENAI_MODEL`, plus `OPENAI_API_KEY` if the server wants one. `CLAUDE_CLI_MODEL` tests `claude-cli`, which uses your plan.
 
 ## License
 
