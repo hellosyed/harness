@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/tool"
 )
 
 type filter struct {

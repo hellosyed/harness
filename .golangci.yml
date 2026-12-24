@@ -45,4 +45,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/syedshariq-a/harness
+        - github.com/hellosyed/harness

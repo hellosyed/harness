@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // Scenario names what the model or its server does in a test.

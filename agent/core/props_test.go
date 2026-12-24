@@ -9,8 +9,8 @@ import (
 
 	"pgregory.net/rapid"
 
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
 )
 
 // checkCases is rapid.Check for at least 1,000 cases, ten times its default.

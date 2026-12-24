@@ -8,7 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // ErrExhausted reports that every attempt failed. The error that Do returns

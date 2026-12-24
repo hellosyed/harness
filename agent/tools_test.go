@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/fake"
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/fake"
+	"github.com/hellosyed/harness/tool"
 )
 
 type numbered struct {

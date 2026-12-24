@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // Concurrency says whether calls of a tool may overlap with other calls.

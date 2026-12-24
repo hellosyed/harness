@@ -6,7 +6,7 @@
 // after any step, and carry on from it later or in another process.
 package core
 
-import "github.com/syedshariq-a/harness/provider"
+import "github.com/hellosyed/harness/provider"
 
 // Config holds the settings of a run. It must not change during the run. For
 // every limit on the run, zero means no limit.

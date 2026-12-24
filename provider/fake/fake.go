@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // ErrScriptExhausted reports a model call beyond the end of the script.

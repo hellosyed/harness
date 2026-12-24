@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // Observer watches a run. Run calls it while the run waits, so OnEvent should

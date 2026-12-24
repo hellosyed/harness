@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/tool"
 )
 
 const (

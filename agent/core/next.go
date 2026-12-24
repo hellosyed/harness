@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // ErrInvalidInput reports an input that does not fit the state, such as tool

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/tool"
 )
 
 type named string

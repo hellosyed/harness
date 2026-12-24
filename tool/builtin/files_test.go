@@ -12,9 +12,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/syedshariq-a/harness/agent"
-	"github.com/syedshariq-a/harness/tool"
-	"github.com/syedshariq-a/harness/tool/builtin"
+	"github.com/hellosyed/harness/agent"
+	"github.com/hellosyed/harness/tool"
+	"github.com/hellosyed/harness/tool/builtin"
 )
 
 func write(t *testing.T, dir string, files map[string]string) {

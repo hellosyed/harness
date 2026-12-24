@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/sse"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/sse"
 )
 
 // stream turns the chunks of the API into provider events.

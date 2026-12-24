@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/syedshariq-a/harness/internal/wire"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/internal/wire"
+	"github.com/hellosyed/harness/provider"
 )
 
 type apiRequest struct {

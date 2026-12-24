@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/anthropic"
 )
 
 func serve(t *testing.T, h http.HandlerFunc) *anthropic.Client {

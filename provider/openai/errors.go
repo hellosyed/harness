@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syedshariq-a/harness/internal/wire"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/internal/wire"
+	"github.com/hellosyed/harness/provider"
 )
 
 // ErrRefused reports that the model or a content filter declined the request.

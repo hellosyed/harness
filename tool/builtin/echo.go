@@ -4,7 +4,7 @@ package builtin
 import (
 	"context"
 
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/tool"
 )
 
 type echoInput struct {

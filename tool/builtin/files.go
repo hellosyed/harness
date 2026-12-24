@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/tool"
 )
 
 const (

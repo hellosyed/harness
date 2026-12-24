@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
 )
 
 // compactCfg compacts above 1,000 tokens and keeps two turns.

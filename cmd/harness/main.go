@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/syedshariq-a/harness/agent"
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/anthropic"
-	"github.com/syedshariq-a/harness/provider/openai"
-	"github.com/syedshariq-a/harness/tool"
-	"github.com/syedshariq-a/harness/tool/builtin"
+	"github.com/hellosyed/harness/agent"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider/openai"
+	"github.com/hellosyed/harness/tool"
+	"github.com/hellosyed/harness/tool/builtin"
 )
 
 const defaultModel = "claude-opus-5-6"

@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
 )
 
 func encode(t *testing.T, v any) string {

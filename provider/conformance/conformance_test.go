@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/anthropic"
-	"github.com/syedshariq-a/harness/provider/conformance"
-	"github.com/syedshariq-a/harness/provider/fake"
-	"github.com/syedshariq-a/harness/provider/openai"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider/conformance"
+	"github.com/hellosyed/harness/provider/fake"
+	"github.com/hellosyed/harness/provider/openai"
 )
 
 func TestConformance(t *testing.T) {

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syedshariq-a/harness/agent"
-	"github.com/syedshariq-a/harness/agent/core"
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/anthropic"
-	"github.com/syedshariq-a/harness/provider/openai"
-	"github.com/syedshariq-a/harness/tool"
+	"github.com/hellosyed/harness/agent"
+	"github.com/hellosyed/harness/agent/core"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/anthropic"
+	"github.com/hellosyed/harness/provider/openai"
+	"github.com/hellosyed/harness/tool"
 )
 
 // TestLive has a real model call a tool and use its result. It costs money

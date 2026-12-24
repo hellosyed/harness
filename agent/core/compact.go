@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 const (

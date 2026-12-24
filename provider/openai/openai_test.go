@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/openai"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/openai"
 )
 
 func serve(t *testing.T, h http.HandlerFunc) *openai.Client {

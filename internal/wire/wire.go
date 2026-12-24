@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/provider"
 )
 
 // NewHTTPClient returns a client that does not follow redirects: net/http could

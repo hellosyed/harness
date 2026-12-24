@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/syedshariq-a/harness/provider"
-	"github.com/syedshariq-a/harness/provider/fake"
+	"github.com/hellosyed/harness/provider"
+	"github.com/hellosyed/harness/provider/fake"
 )
 
 var turn = fake.Turn{

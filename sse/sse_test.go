@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syedshariq-a/harness/sse"
+	"github.com/hellosyed/harness/sse"
 )
 
 func readAll(r io.Reader) ([]sse.Event, error) {

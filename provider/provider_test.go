@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/syedshariq-a/harness/internal/importcheck"
-	"github.com/syedshariq-a/harness/provider"
+	"github.com/hellosyed/harness/internal/importcheck"
+	"github.com/hellosyed/harness/provider"
 )
 
 func TestProviderImports(t *testing.T) {
