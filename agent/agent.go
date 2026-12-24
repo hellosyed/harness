@@ -38,7 +38,7 @@ type Option func(*options)
 
 type options struct {
 	onEffect  func(core.Effect)
-	observer  Observer
+	observers []Observer
 	outputCap int
 	retry     retry.Policy
 	clock     retry.Clock
@@ -64,9 +64,10 @@ func WithClock(c retry.Clock) Option {
 	return func(o *options) { o.clock = c }
 }
 
-// WithObserver reports the progress of the run to obs.
+// WithObserver reports the progress of the run to obs. It can be used more than
+// once.
 func WithObserver(obs Observer) Option {
-	return func(o *options) { o.observer = obs }
+	return func(o *options) { o.observers = append(o.observers, obs) }
 }
 
 // Run carries out a whole run, from the prompt to the model's final answer. The
@@ -77,108 +78,139 @@ func WithObserver(obs Observer) Option {
 // errors.Is can match. To limit the time a run takes, give ctx a deadline. The
 // Result is never nil, even with an error.
 func Run(ctx context.Context, cfg core.Config, p provider.Provider, tools *tool.Registry, prompt string, opts ...Option) (*Result, error) {
-	o := options{observer: ObserverFunc(func(Event) {}), outputCap: DefaultOutputCap, clock: retry.RealClock{}}
+	o := options{outputCap: DefaultOutputCap, clock: retry.RealClock{}}
 	for _, opt := range opts {
 		opt(&o)
 	}
 	cfg.Tools = tools.Specs()
-	o.observer = &serialObserver{observer: o.observer}
-	runner := &toolRunner{tools: tools, observer: o.observer, outputCap: o.outputCap}
+	observer := &serialObserver{observers: o.observers}
+	r := &run{
+		options:  o,
+		cfg:      cfg,
+		provider: p,
+		observer: observer,
+		tools:    &toolRunner{tools: tools, observer: observer, outputCap: o.outputCap},
+	}
+	res, err := r.loop(ctx, prompt)
+	observer.OnEvent(Done{Result: res, Err: err})
+	return res, err
+}
 
-	var (
-		state      core.State
-		input      core.Input = core.Start{Prompt: prompt}
-		transcript []provider.Message
-		stop       provider.StopReason
-	)
-	result := func() *Result {
-		return &Result{Messages: transcript, Usage: state.Usage, Stop: stop}
-	}
-	// call makes a model call and also returns what its failed attempts used.
-	call := func(req provider.Request, obs Observer) (reply provider.Reply, wasted provider.Usage, err error) {
-		// An attempt covers the whole reply, so one that fails halfway leaves
-		// nothing behind but its usage.
-		reply, err = retry.Do(ctx, o.retry, o.clock,
-			func(f retry.Failure) { o.observer.OnEvent(Retry(f)) },
-			func() (provider.Reply, error) {
-				reply, err := callModel(ctx, p, req, obs)
-				if err != nil {
-					wasted = wasted.Add(reply.Usage)
-				}
-				return reply, err
-			})
-		return reply, wasted, err
-	}
+// run is a run in progress.
+type run struct {
+	options
+	cfg      core.Config
+	provider provider.Provider
+	observer Observer
+	tools    *toolRunner
+
+	state      core.State
+	transcript []provider.Message
+	stop       provider.StopReason
+}
+
+func (r *run) result() *Result {
+	return &Result{Messages: r.transcript, Usage: r.state.Usage, Stop: r.stop}
+}
+
+func (r *run) loop(ctx context.Context, prompt string) (*Result, error) {
+	var input core.Input = core.Start{Prompt: prompt}
 	for {
-		next, effect, err := core.Next(cfg, state, input)
+		next, effect, err := core.Next(r.cfg, r.state, input)
 		if err != nil {
-			return result(), err
+			return r.result(), err
 		}
-		state = next
-		transcript = appendNew(transcript, input, state)
-		if o.onEffect != nil {
-			o.onEffect(effect)
+		r.state = next
+		r.addMessages(input)
+		if r.onEffect != nil {
+			r.onEffect(effect)
 		}
 
 		switch effect := effect.(type) {
 		case core.CallModel:
-			reply, wasted, err := call(effect.Request, o.observer)
+			r.observer.OnEvent(TurnStart{Turn: r.state.Turn + 1})
+			reply, wasted, err := r.call(ctx, effect.Request, r.observer)
 			if err != nil {
-				state.Usage = state.Usage.Add(wasted)
-				return result(), fmt.Errorf("agent: model call %d: %w", state.Turn+1, err)
+				return r.result(), fmt.Errorf("agent: model call %d: %w", r.state.Turn+1, err)
 			}
-			stop = reply.Stop
+			r.stop = reply.Stop
 			input = core.ModelResult{Message: reply.Message, Usage: reply.Usage, Stop: reply.Stop, Wasted: wasted}
 		case core.RunTools:
-			input = core.ToolResults{Results: runner.run(ctx, effect.Calls)}
+			input = core.ToolResults{Results: r.tools.run(ctx, effect.Calls)}
 		case core.Compact:
 			// The summary is not part of the answer, so its text is not reported
 			// as if it were.
-			reply, wasted, err := call(effect.Request, ObserverFunc(func(Event) {}))
+			reply, wasted, err := r.call(ctx, effect.Request, ObserverFunc(func(Event) {}))
 			if err != nil {
-				state.Usage = state.Usage.Add(wasted)
-				return result(), fmt.Errorf("agent: summarizing after turn %d: %w", state.Turn, err)
+				return r.result(), fmt.Errorf("agent: summarizing after turn %d: %w", r.state.Turn, err)
 			}
 			summary := summaryText(reply)
-			o.observer.OnEvent(Compaction{Summary: summary})
+			r.observer.OnEvent(Compaction{Summary: summary})
 			input = core.Compacted{Summary: summary, Usage: reply.Usage.Add(wasted)}
 		case core.Done:
-			// Cancelling during the last allowed turn also reaches the limit,
-			// but the cancellation is what ended the run.
-			if err := ctx.Err(); err != nil && effect.Reason != core.Completed {
-				return result(), fmt.Errorf("agent: %w", err)
-			}
-			res := result()
-			res.Final, res.Reason = effect.Final, effect.Reason
-			switch effect.Reason {
-			case core.MaxTurns:
-				return res, ErrMaxTurns
-			case core.Budget:
-				return res, fmt.Errorf("%w after %d input tokens, %d output tokens and %d tool calls",
-					ErrBudget, state.Usage.ContextTokens(), state.Usage.Output, state.ToolCalls)
-			default:
-				return res, nil
-			}
+			return r.finish(ctx, effect)
 		default:
-			return result(), fmt.Errorf("agent: cannot carry out %T", effect)
+			return r.result(), fmt.Errorf("agent: cannot carry out %T", effect)
 		}
 	}
 }
 
-// appendNew adds to the transcript what the last step added to the
+func (r *run) finish(ctx context.Context, done core.Done) (*Result, error) {
+	res := r.result()
+	// Cancelling during the last allowed turn also reaches the limit, but the
+	// cancellation is what ended the run.
+	if err := ctx.Err(); err != nil && done.Reason != core.Completed {
+		return res, fmt.Errorf("agent: %w", err)
+	}
+	res.Final, res.Reason = done.Final, done.Reason
+	switch done.Reason {
+	case core.MaxTurns:
+		return res, ErrMaxTurns
+	case core.Budget:
+		return res, fmt.Errorf("%w after %d input tokens, %d output tokens and %d tool calls",
+			ErrBudget, res.Usage.ContextTokens(), res.Usage.Output, r.state.ToolCalls)
+	default:
+		return res, nil
+	}
+}
+
+// call makes a model call and also returns what its failed attempts used. If
+// all of them fail, it adds that to the usage of the run itself.
+func (r *run) call(ctx context.Context, req provider.Request, obs Observer) (reply provider.Reply, wasted provider.Usage, err error) {
+	// An attempt covers the whole reply, so one that fails halfway leaves nothing
+	// behind but its usage.
+	reply, err = retry.Do(ctx, r.retry, r.clock,
+		func(f retry.Failure) { r.observer.OnEvent(Retry(f)) },
+		func() (provider.Reply, error) {
+			reply, err := callModel(ctx, r.provider, req, obs)
+			if err != nil {
+				wasted = wasted.Add(reply.Usage)
+			}
+			return reply, err
+		})
+	if err != nil {
+		r.state.Usage = r.state.Usage.Add(wasted)
+	}
+	return reply, wasted, err
+}
+
+// addMessages adds to the transcript what the last step added to the
 // conversation: the reply that went in, and the user message that core made.
 // Compaction changes only older messages, so the new ones are always whole.
-func appendNew(transcript []provider.Message, input core.Input, state core.State) []provider.Message {
+func (r *run) addMessages(input core.Input) {
+	added := func(m provider.Message) {
+		r.transcript = append(r.transcript, m)
+		r.observer.OnEvent(MessageAdded{Message: m})
+	}
 	switch input := input.(type) {
 	case core.ModelResult:
-		transcript = append(transcript, input.Message)
+		added(input.Message)
 	case core.Compacted:
-		return transcript
+		return
 	}
-	if last := state.Messages[len(state.Messages)-1]; last.Role == provider.RoleUser {
-		transcript = append(transcript, last)
+	if last := r.state.Messages[len(r.state.Messages)-1]; last.Role == provider.RoleUser {
+		added(last)
 	}
-	return transcript
 }
 
 // summaryText returns the text of a summary, or nothing if it was cut off: what

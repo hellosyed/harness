@@ -42,29 +42,31 @@ type toolRunner struct {
 // run first and together, then Exclusive tools one at a time.
 func (r *toolRunner) run(ctx context.Context, calls []provider.ToolCall) []provider.ToolResult {
 	results := make([]provider.ToolResult, len(calls))
-	var (
-		safe      errgroup.Group
-		exclusive []int
-	)
+	var together, alone []int
 	for i, call := range calls {
 		if t, ok := r.tools.Get(call.Name); ok && t.Spec().Concurrency != tool.Safe {
-			exclusive = append(exclusive, i)
-			continue
+			alone = append(alone, i)
+		} else {
+			together = append(together, i)
+			r.observer.OnEvent(ToolStart{Call: call})
 		}
-		safe.Go(func() error {
-			results[i] = r.call(ctx, call)
+	}
+	var group errgroup.Group
+	for _, i := range together {
+		group.Go(func() error {
+			results[i] = r.call(ctx, calls[i])
 			return nil // a failure is a result, and must not stop the others
 		})
 	}
-	_ = safe.Wait()
-	for _, i := range exclusive {
+	_ = group.Wait()
+	for _, i := range alone {
+		r.observer.OnEvent(ToolStart{Call: calls[i]})
 		results[i] = r.call(ctx, calls[i])
 	}
 	return results
 }
 
 func (r *toolRunner) call(ctx context.Context, call provider.ToolCall) provider.ToolResult {
-	r.observer.OnEvent(ToolStart{Call: call})
 	res, err := r.try(ctx, call)
 	if err != nil {
 		res = tool.Result{Content: err.Error(), IsError: true}

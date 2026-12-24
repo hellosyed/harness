@@ -157,6 +157,8 @@ Known gaps:
 - Unknown tools, invalid input and errors from tools become results marked `IsError`, which gives the model a chance to correct itself.
 - After cancellation no further tools start. The calls that did not run get `IsError` results, and `Run` returns the context's error.
 - `Run` always returns a `Result`, so the transcript is available after a failure too. Hitting the turn limit returns `ErrMaxTurns`, and any other limit `ErrBudget`.
-- Calls to an observer never overlap, even while tools run in parallel.
+- Calls to observers never overlap, even while tools run in parallel.
+- **`Done` is the last event of every run**, however the run ends, and carries what `Run` returns. The messages in the `MessageAdded` events are the same as those in the result.
+- **Starts of parallel calls are reported in call order**, before the first of them runs. Observers then see the same order every time. The ends come as they happen.
 - An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript, and a `Retry` event says that the reply starts over. The CLI cannot take back what it has printed, and holding text back until the reply is complete would defeat streaming.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.

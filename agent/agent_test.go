@@ -204,6 +204,12 @@ func TestObserver(t *testing.T) {
 	res, err := Run(t.Context(), core.Config{}, model, registry(t, builtin.Echo()), "go",
 		WithObserver(ObserverFunc(func(ev Event) {
 			switch ev := ev.(type) {
+			case TurnStart:
+				got = append(got, fmt.Sprintf("turn:%d", ev.Turn))
+			case MessageAdded:
+				got = append(got, "message:"+string(ev.Message.Role))
+			case Done:
+				got = append(got, "done")
 			case TextDelta:
 				chunks++
 				if n := len(got); n > 0 && strings.HasPrefix(got[n-1], "text:") {
@@ -221,7 +227,11 @@ func TestObserver(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"text:let me see what echo says", "start:1", "end:1:false", "start:2", "end:2:true", "text:it says hi",
+		"message:user",
+		"turn:1", "text:let me see what echo says", "message:assistant", "start:1", "end:1:false", "message:user",
+		"turn:2", "message:assistant", "start:2", "end:2:true", "message:user",
+		"turn:3", "text:it says hi", "message:assistant",
+		"done",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
@@ -231,5 +241,57 @@ func TestObserver(t *testing.T) {
 	}
 	if res.Stop != provider.StopEndTurn {
 		t.Errorf("stop is %q", res.Stop)
+	}
+}
+
+// However a run ends, the events add up to what Run returns, and Done comes
+// last and only once.
+func TestEventsMatchTheResult(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	loop := fake.Forever(fake.Call(echoCall("1", "hi")))
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		cfg     core.Config
+		model   provider.Provider
+		prompt  string
+		wantErr error
+	}{
+		"answer":        {model: fake.New(fake.Call(echoCall("1", "hi")), fake.Say("hi")), prompt: "go"},
+		"compaction":    {cfg: core.Config{CompactAt: 1000, KeepTurns: 1}, model: compactingScript(fake.Say("the gist")), prompt: "go"},
+		"turn limit":    {cfg: core.Config{MaxTurns: 2}, model: loop, prompt: "go", wantErr: ErrMaxTurns},
+		"budget":        {cfg: core.Config{MaxToolCalls: 2}, model: loop, prompt: "go", wantErr: ErrBudget},
+		"model failure": {model: fake.New(fake.Call(echoCall("1", "hi"))), prompt: "go", wantErr: fake.ErrScriptExhausted},
+		"cancelled":     {ctx: cancelled, model: loop, prompt: "go", wantErr: context.Canceled},
+		"no prompt":     {model: loop, wantErr: core.ErrInvalidInput},
+	} {
+		if tc.ctx == nil {
+			tc.ctx = t.Context()
+		}
+		var all, second []Event
+		var messages []provider.Message
+		res, err := Run(tc.ctx, tc.cfg, tc.model, registry(t, builtin.Echo()), tc.prompt,
+			WithObserver(ObserverFunc(func(ev Event) {
+				all = append(all, ev)
+				if m, ok := ev.(MessageAdded); ok {
+					messages = append(messages, m.Message)
+				}
+			})),
+			WithObserver(ObserverFunc(func(ev Event) { second = append(second, ev) })))
+		if !errors.Is(err, tc.wantErr) {
+			t.Errorf("%s: got error %v, want %v", name, err, tc.wantErr)
+		}
+		if !reflect.DeepEqual(messages, res.Messages) {
+			t.Errorf("%s: events have the messages %+v\nwant %+v", name, messages, res.Messages)
+		}
+		if !reflect.DeepEqual(all, second) {
+			t.Errorf("%s: the second observer got other events", name)
+		}
+		for i, ev := range all {
+			done, ok := ev.(Done)
+			if ok != (i == len(all)-1) || (ok && (done.Result != res || !errors.Is(done.Err, tc.wantErr))) {
+				t.Errorf("%s: event %d of %d is %+v", name, i+1, len(all), ev)
+			}
+		}
 	}
 }

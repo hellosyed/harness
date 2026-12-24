@@ -164,7 +164,8 @@ func TestMidStreamFailureDiscarded(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", res.Messages, want)
 			}
 			// No tool ran, not even the one whose call was complete.
-			if want := []string{"TextDelta", "Retry", "TextDelta"}; !reflect.DeepEqual(events, want) {
+			want := []string{"MessageAdded", "TurnStart", "TextDelta", "Retry", "TextDelta", "MessageAdded", "Done"}
+			if !reflect.DeepEqual(events, want) {
 				t.Errorf("got events %v, want %v", events, want)
 			}
 			if len(server.bodies) != 2 || server.bodies[1] != server.bodies[0] {

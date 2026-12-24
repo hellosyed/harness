@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -263,6 +264,39 @@ func TestObserverCallsDoNotOverlap(t *testing.T) {
 		inside.Add(-1)
 	})
 	runBatch(t, []tool.Tool{yield}, []Option{WithObserver(obs)}, "yield", "yield", "yield", "yield")
+}
+
+// The tools finish in reverse, yet their starts are reported in order and first.
+func TestStartsAreReportedInOrder(t *testing.T) {
+	var gates [3]chan struct{}
+	for i := range gates {
+		gates[i] = make(chan struct{})
+	}
+	wait := numberedTool("wait", tool.Safe, func(_ context.Context, n int) (string, error) {
+		if n+1 < len(gates) {
+			<-gates[n+1]
+		}
+		return "", nil
+	})
+	var got []string
+	obs := ObserverFunc(func(ev Event) {
+		switch ev := ev.(type) {
+		case ToolStart:
+			got = append(got, "start "+ev.Call.ID)
+		case ToolEnd:
+			got = append(got, "end "+ev.Call.ID)
+			var n int
+			if _, err := fmt.Sscan(ev.Call.ID, &n); err != nil {
+				t.Error(err)
+				return
+			}
+			close(gates[n])
+		}
+	})
+	runBatch(t, []tool.Tool{wait}, []Option{WithObserver(obs)}, "wait", "wait", "wait")
+	if want := []string{"start 0", "start 1", "start 2", "end 2", "end 1", "end 0"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 func TestOutputCap(t *testing.T) {
