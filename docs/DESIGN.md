@@ -27,7 +27,7 @@ A reply without tool calls ends the run as `completed`, even when `max_tokens` c
 - `State.ContextTokens` holds the prompt size of the last model call. Compaction has to wait until no calls are pending, and by then only the running total in `Usage` would be left.
 - `State.Compacting` says that a summary is due. Without it, `Next` could not refuse a summary nobody asked for.
 - `Compacted.Usage` holds the cost of the summarizing call, so that it counts towards the budgets.
-- `ModelResult.Wasted` holds the usage of failed attempts. It is kept apart from `Usage`, which also gives the size of the context.
+- `ModelResult.Wasted` holds the usage of failed attempts, those that a provider made by itself included. It is kept apart from `Usage`, which also gives the size of the context.
 
 ## Budgets
 
@@ -129,7 +129,7 @@ Many servers offer the Chat Completions API, and they differ in the details. The
 - **Errors are not retried.** Claude Code retries by itself, and a used-up plan stays used up. A reply that is cut off at the token limit is an error too, because Claude Code returns none of it.
 - **It does not pass the conformance tests**, which want text in pieces and a reply when the token limit is reached. It has tests of its own.
 - **Thinking is dropped**, since there is no way to send it back.
-- **Usage includes what Claude Code adds to the prompt**, and any retries of its own.
+- **Usage includes what Claude Code adds to the prompt.** Attempts that it made again by itself are reported apart, as `Wasted`: they count towards the budgets, but not towards the size of the conversation, which decides when to compact.
 
 ### Conformance
 

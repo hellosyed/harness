@@ -77,12 +77,13 @@ func New(ctx context.Context) (*Client, error) {
 }
 
 // planEnv leaves out what would make Claude Code use an API key or a cloud
-// account instead of the plan.
+// account instead of the plan. It also leaves out the email address that the
+// Claude app sets, because Claude Code would put it in the prompt.
 func planEnv(environ []string) []string {
 	var env []string
 	for _, entry := range environ {
 		if !strings.HasPrefix(entry, "ANTHROPIC_") && !strings.HasPrefix(entry, "CLAUDE_CODE_USE_") &&
-			!strings.HasPrefix(entry, "AWS_BEARER_TOKEN_BEDROCK=") {
+			!strings.HasPrefix(entry, "AWS_BEARER_TOKEN_BEDROCK=") && !strings.HasPrefix(entry, "CLAUDE_CODE_USER_EMAIL=") {
 			env = append(env, entry)
 		}
 	}
@@ -122,10 +123,12 @@ type tool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
+// result is the last message that Claude Code prints.
 type result struct {
-	IsError    bool   `json:"is_error"`
-	StopReason string `json:"stop_reason"`
-	Result     string `json:"result"`
+	IsError    bool     `json:"is_error"`
+	StopReason string   `json:"stop_reason"`
+	Result     string   `json:"result"`
+	Errors     []string `json:"errors"` // instead of Result, when Claude Code itself gave up
 	Structured *struct {
 		Text      string `json:"text"`
 		ToolCalls []struct {
@@ -133,12 +136,75 @@ type result struct {
 			Input json.RawMessage `json:"input"`
 		} `json:"tool_calls"`
 	} `json:"structured_output"`
-	Usage struct {
-		Input      int64 `json:"input_tokens"`
-		Output     int64 `json:"output_tokens"`
-		CacheRead  int64 `json:"cache_read_input_tokens"`
-		CacheWrite int64 `json:"cache_creation_input_tokens"`
-	} `json:"usage"`
+	Usage usage `json:"usage"` // of all attempts together
+
+	last usage // of the attempt that gave the reply
+}
+
+type usage struct {
+	Input      int64 `json:"input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	CacheRead  int64 `json:"cache_read_input_tokens"`
+	CacheWrite int64 `json:"cache_creation_input_tokens"`
+}
+
+// parse reads the messages that Claude Code prints. Only the result matters,
+// and the usage of the last model call before it.
+func parse(output []byte) (result, error) {
+	var last usage
+	for dec := json.NewDecoder(bytes.NewReader(output)); ; {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = errors.New("no result")
+			}
+			return result{}, err
+		}
+		var m struct {
+			Type    string `json:"type"`
+			Message struct {
+				Usage usage `json:"usage"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return result{}, err
+		}
+		switch m.Type {
+		case "assistant":
+			last = m.Message.Usage
+		case "result":
+			res := result{last: last}
+			err := json.Unmarshal(raw, &res)
+			return res, err
+		}
+	}
+}
+
+// split tells what the reply used from what the attempts before it did. The
+// output is not split, because only its total matters.
+func (r result) split() (reply, wasted provider.Usage) {
+	total := provider.Usage{
+		Input: r.Usage.Input, Output: r.Usage.Output,
+		CacheRead: r.Usage.CacheRead, CacheWrite: r.Usage.CacheWrite,
+	}
+	wasted = provider.Usage{
+		Input: total.Input - r.last.Input, CacheRead: total.CacheRead - r.last.CacheRead,
+		CacheWrite: total.CacheWrite - r.last.CacheWrite,
+	}
+	if r.last == (usage{}) || min(wasted.Input, wasted.CacheRead, wasted.CacheWrite) < 0 {
+		return total, provider.Usage{}
+	}
+	return provider.Usage{
+		Input: r.last.Input, Output: total.Output, CacheRead: r.last.CacheRead, CacheWrite: r.last.CacheWrite,
+	}, wasted
+}
+
+// message says what went wrong.
+func (r result) message() string {
+	if msg := strings.Join(append([]string{r.Result}, r.Errors...), " "); strings.TrimSpace(msg) != "" {
+		return strings.TrimSpace(msg)
+	}
+	return "Claude Code failed without saying why"
 }
 
 // Stream implements provider.Provider. It returns once the whole reply is
@@ -157,8 +223,8 @@ func (c *Client) Stream(ctx context.Context, req provider.Request) (provider.Str
 		return nil, fmt.Errorf("claudecli: %w", ctx.Err())
 	}
 	// A failed run ends with an error code, but says more in its output.
-	var res result
-	if err := json.Unmarshal(stdout, &res); err != nil {
+	res, err := parse(stdout)
+	if err != nil {
 		if runErr == nil {
 			runErr = err
 		}
@@ -175,7 +241,7 @@ func command(req provider.Request) (args []string, stdin string, err error) {
 	}
 	system := req.System + protocol
 	args = []string{
-		"--print", "--output-format", "json", "--no-session-persistence",
+		"--print", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		// No tools, settings, memory, skills or MCP servers of Claude Code.
 		"--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands",
 		"--model", req.Model,
@@ -239,17 +305,15 @@ type stream struct {
 }
 
 func newStream(res result, tools bool) *stream {
-	s := &stream{end: io.EOF, events: []provider.Event{provider.Usage{
-		Input: res.Usage.Input, Output: res.Usage.Output,
-		CacheRead: res.Usage.CacheRead, CacheWrite: res.Usage.CacheWrite,
-	}}}
+	reply, wasted := res.split()
+	s := &stream{end: io.EOF, events: []provider.Event{reply, provider.Wasted{Usage: wasted}}}
 	text, stop := res.Result, provider.StopEndTurn
 	switch {
 	case res.StopReason == "refusal":
 		s.end = ErrRefused
 		return s
 	case res.IsError:
-		s.end = &Error{Message: res.Result}
+		s.end = &Error{Message: res.message()}
 		return s
 	case tools && res.Structured == nil:
 		s.end = &Error{Message: "the reply did not have the expected form"}

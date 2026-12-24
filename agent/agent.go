@@ -207,6 +207,7 @@ func (r *run) call(ctx context.Context, req provider.Request, obs Observer) (rep
 		},
 		func() (provider.Reply, error) {
 			reply, err := callModel(ctx, r.provider, req, obs)
+			wasted = wasted.Add(reply.Wasted)
 			if err != nil {
 				wasted = wasted.Add(reply.Usage)
 			}

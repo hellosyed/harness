@@ -115,10 +115,11 @@ func request() provider.Request {
 const usage = `"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":90,"cache_creation_input_tokens":20}`
 
 func TestToolCalls(t *testing.T) {
-	dir := install(t, plan, `{"is_error":false,"stop_reason":"tool_use",`+usage+`,"structured_output":{"text":"Let me look.",
+	dir := install(t, plan, `{"type":"result","is_error":false,"stop_reason":"tool_use",`+usage+`,"structured_output":{"text":"Let me look.",
 		"tool_calls":[{"name":"grep","input":{"q":"<a>"}},{"name":"now","input":{}}]}}`)
 	t.Setenv("ANTHROPIC_API_KEY", "secret")
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	t.Setenv("CLAUDE_CODE_USER_EMAIL", "me@example.com")
 	got, err := ask(t, request())
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func TestToolCalls(t *testing.T) {
 		t.Errorf("Claude Code started next to %d files", c.Files)
 	}
 	for _, entry := range c.Env {
-		if strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "CLAUDE_CODE_USE_BEDROCK") {
+		if strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "CLAUDE_CODE_USE") {
 			t.Errorf("passed on %s", entry)
 		}
 	}
@@ -169,7 +170,7 @@ func TestFinalAnswer(t *testing.T) {
 		"without tools": `"result":"Done."`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			install(t, plan, `{`+usage+`,`+reply+`}`)
+			install(t, plan, `{"type":"result",`+usage+`,`+reply+`}`)
 			req := request()
 			if name == "without tools" {
 				req.Tools = nil
@@ -185,11 +186,34 @@ func TestFinalAnswer(t *testing.T) {
 	}
 }
 
+// What Claude Code used for attempts of its own counts as used, but it must not
+// make the conversation look longer than it is.
+func TestOwnRetries(t *testing.T) {
+	install(t, plan, `{"type":"system"}
+		{"type":"assistant","message":{"usage":{"input_tokens":4,"cache_creation_input_tokens":20}}}
+		{"type":"user"}
+		{"type":"assistant","message":{"usage":{"input_tokens":6,"cache_read_input_tokens":90}}}
+		{"type":"result","structured_output":{"text":"Done.","tool_calls":[]},`+usage+`}`)
+	got, err := ask(t, request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (provider.Usage{Input: 6, Output: 5, CacheRead: 90}); got.Usage != want {
+		t.Errorf("got usage %+v", got.Usage)
+	}
+	if want := (provider.Usage{Input: 4, CacheWrite: 20}); got.Wasted != want {
+		t.Errorf("wasted %+v", got.Wasted)
+	}
+}
+
 func TestFailures(t *testing.T) {
 	for name, tt := range map[string]struct{ reply, want string }{
-		"used-up plan": {`{"is_error":true,"result":"You've hit your limit",` + usage + `}`, "hit your limit"},
-		"refusal":      {`{"stop_reason":"refusal","result":"",` + usage + `}`, "declined"},
-		"wrong form":   {`{"result":"Hello.",` + usage + `}`, "expected form"},
+		"gave up":      {`{"type":"result","is_error":true,"errors":["No valid output after 5 attempts"],` + usage + `}`, "after 5 attempts"},
+		"no reason":    {`{"type":"result","is_error":true,` + usage + `}`, "without saying why"},
+		"no result":    {`{"type":"system"}`, "no result"},
+		"used-up plan": {`{"type":"result","is_error":true,"result":"You've hit your limit",` + usage + `}`, "hit your limit"},
+		"refusal":      {`{"type":"result","stop_reason":"refusal","result":"",` + usage + `}`, "declined"},
+		"wrong form":   {`{"type":"result","result":"Hello.",` + usage + `}`, "expected form"},
 		"no JSON":      {`oops`, "invalid character"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -198,7 +222,7 @@ func TestFailures(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, provider.ErrRetryable) {
 				t.Errorf("got error %v", err)
 			}
-			if name != "no JSON" && got.Usage.Output != 5 {
+			if name != "no JSON" && name != "no result" && got.Usage.Output != 5 {
 				t.Errorf("lost the usage: %+v", got.Usage)
 			}
 		})
