@@ -149,7 +149,7 @@ make fuzz   # for 30 seconds
 make lint
 ```
 
-- **Property tests** play 1,000 random runs of the core and check after every step that calls and results are paired, that no limit is passed by more than one turn, and that thinking is only sent back where the API would accept it. Another 1,000 check that the same input always gives the same output.
+- **Property tests** play 1,000 random runs of the core and check after every step that calls and results are paired, that no limit is passed by more than one turn, and that thinking is only sent back after the exact messages it was first produced from. Another 1,000 check that the same input always gives the same output.
 - **Fuzzing** cuts event streams into arbitrary pieces, which must never change what the parser makes of them.
 - **Conformance tests** put every provider through the same scenarios.
 - **Golden files** hold the output of the command line. `go test ./cmd/harness -update` rewrites them.

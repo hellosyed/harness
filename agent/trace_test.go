@@ -73,7 +73,7 @@ func TestSpans(t *testing.T) {
 		return provider.ToolCall{ID: id, Name: name, Input: json.RawMessage(`{}`)}
 	}
 
-	first := fake.Call(call("1", "inner"), call("2", "fails"), call("3", "nope"))
+	first := fake.Call(call("1", "inner"), call("2", "fails"), call("3", secret))
 	first.Usage = provider.Usage{Input: 10, Output: 2}
 	busy := fake.Turn{Usage: provider.Usage{Input: 1}, Err: fmt.Errorf("%s: %w", secret, provider.ErrIncompleteStream), ErrAt: 1}
 	second := fake.Call(echoCall("4", secret))
@@ -95,7 +95,7 @@ func TestSpans(t *testing.T) {
 	const want = `invoke_agent
   turn
     chat m
-    execute_tool nope !tool_error
+    execute_tool unknown !tool_error
     execute_tool inner
       query
     execute_tool fails !tool_error
@@ -119,7 +119,7 @@ func TestSpans(t *testing.T) {
 			"gen_ai.response.finish_reasons": `["end_turn"]`,
 		},
 		1: {"harness.turn": "1"},
-		3: {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "nope", "gen_ai.tool.call.id": "3"},
+		3: {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "unknown", "gen_ai.tool.call.id": "3"},
 		// The failed attempt counts, and so do tokens from the cache.
 		8: {
 			"gen_ai.operation.name": "chat", "gen_ai.provider.name": "example", "gen_ai.request.model": "m",

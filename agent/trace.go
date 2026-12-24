@@ -68,8 +68,13 @@ func (r *run) startModelSpan(ctx context.Context, req provider.Request) (context
 }
 
 func (r *toolRunner) startToolSpan(ctx context.Context, call provider.ToolCall) (context.Context, trace.Span) {
-	return r.tracer.Start(ctx, "execute_tool "+call.Name, trace.WithAttributes(
-		operationKey.String("execute_tool"), toolNameKey.String(call.Name), toolCallKey.String(call.ID), toolTypeKey.String("function")))
+	// A name that no tool has is something the model made up.
+	name := "unknown"
+	if _, ok := r.tools.Get(call.Name); ok {
+		name = call.Name
+	}
+	return r.tracer.Start(ctx, "execute_tool "+name, trace.WithAttributes(
+		operationKey.String("execute_tool"), toolNameKey.String(name), toolCallKey.String(call.ID), toolTypeKey.String("function")))
 }
 
 func addRetry(span trace.Span, f retry.Failure) {

@@ -174,7 +174,7 @@ invoke_agent
 ```
 
 - **Names and attributes follow OpenTelemetry's conventions for generative AI**, apart from `turn`, which they do not cover. They are still in development and may change.
-- **Nothing that was said, read or passed to a tool is recorded**, and neither are error messages, which can quote it. Spans have only a kind of error. Transcripts are the place for content.
+- **Nothing that was said, read or passed to a tool is recorded**, and neither are error messages, which can quote it. Spans have only a kind of error, and a call to a tool that does not exist is named `unknown`, since the model made that name up. Transcripts are the place for content.
 - **A model call is one span, whatever the number of attempts.** Failed attempts are events on it, and their tokens count towards it. That way the tokens of the calls add up to those of the run.
 - **Input tokens include cached ones**, as the conventions ask. `provider.Usage` counts them apart.
 - **A tool gets the context of its own span**, so spans that it starts are placed below it.
