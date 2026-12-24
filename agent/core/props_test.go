@@ -50,10 +50,13 @@ func drawUsage(t *rapid.T) provider.Usage {
 
 // drawAnswer makes up an outcome for the effect. Without calls a reply would
 // end the run, so most of them have some.
-func drawAnswer(t *rapid.T, step int, effect core.Effect) core.Input {
+func drawAnswer(t *rapid.T, step int, effect core.Effect, signed signatures) core.Input {
 	switch effect := effect.(type) {
 	case core.CallModel:
 		m := provider.Message{Role: provider.RoleAssistant}
+		if rapid.Bool().Draw(t, "thinking") {
+			m.Parts = append(m.Parts, signed.sign(step, effect.Request.Messages))
+		}
 		if rapid.Bool().Draw(t, "text") {
 			m.Parts = append(m.Parts, provider.Text{Text: rapid.String().Draw(t, "reply")})
 		}
@@ -90,21 +93,79 @@ func drawAnswer(t *rapid.T, step int, effect core.Effect) core.Input {
 	}
 }
 
+// signatures plays the part of an API that signs the model's thinking. It takes
+// thinking back only after the very messages, and the very thinking, that it
+// first came after.
+type signatures map[string]signature
+
+type signature struct {
+	before   []provider.Message // without thinking, which has its own check
+	previous string             // signature of the thinking before this one
+}
+
+func (s signatures) sign(step int, request []provider.Message) provider.Thinking {
+	before, thinking := splitThinking(request)
+	record := signature{before: before}
+	if len(thinking) > 0 {
+		record.previous = thinking[len(thinking)-1].signature
+	}
+	id := fmt.Sprintf("signature %d", step)
+	s[id] = record
+	return provider.Thinking{Signature: id}
+}
+
+func (s signatures) verify(t *rapid.T, request []provider.Message) {
+	msgs, thinking := splitThinking(request)
+	for i, th := range thinking {
+		want := s[th.signature]
+		if !reflect.DeepEqual(msgs[:th.message], want.before) {
+			t.Fatalf("%s: the messages before it changed to %+v\nfrom %+v", th.signature, msgs[:th.message], want.before)
+		}
+		if i > 0 && thinking[i-1].signature != want.previous {
+			t.Fatalf("%s comes after %q, first came after %q", th.signature, thinking[i-1].signature, want.previous)
+		}
+	}
+}
+
+type placedThinking struct {
+	message   int
+	signature string
+}
+
+func splitThinking(msgs []provider.Message) (rest []provider.Message, thinking []placedThinking) {
+	for i, m := range msgs {
+		var parts []provider.Part
+		for _, p := range m.Parts {
+			if th, ok := p.(provider.Thinking); ok {
+				thinking = append(thinking, placedThinking{i, th.Signature})
+			} else {
+				parts = append(parts, p)
+			}
+		}
+		rest = append(rest, provider.Message{Role: m.Role, Parts: parts})
+	}
+	return rest, thinking
+}
+
 // play carries out a random run and hands every step to check.
 func play(t *rapid.T, check func(cfg core.Config, before core.State, in core.Input, after core.State, effect core.Effect)) {
 	cfg := drawConfig(t)
 	var s core.State
 	var in core.Input = core.Start{Prompt: "the task"}
+	signed := signatures{}
 	for step := range 60 {
 		next, effect, err := core.Next(cfg, s, in)
 		if err != nil {
 			t.Fatalf("step %d: %v", step, err)
 		}
 		check(cfg, s, in, next, effect)
+		if ask, ok := effect.(core.CallModel); ok {
+			signed.verify(t, ask.Request.Messages)
+		}
 		if _, ok := effect.(core.Done); ok {
 			return
 		}
-		s, in = next, drawAnswer(t, step, effect)
+		s, in = next, drawAnswer(t, step, effect, signed)
 	}
 }
 
@@ -139,7 +200,10 @@ func checkPairs(t *rapid.T, msgs []provider.Message) {
 
 // checkHistory compares the conversation with the full transcript: the newest
 // turns are whole, and older messages lost nothing but the text of results.
+// Thinking is left to signatures.
 func checkHistory(t *rapid.T, cfg core.Config, got, full []provider.Message) (cleared bool) {
+	got, _ = splitThinking(got)
+	full, _ = splitThinking(full)
 	if got[0].Parts[0] != full[0].Parts[0] {
 		t.Fatalf("the prompt became %+v", got[0])
 	}
@@ -196,8 +260,19 @@ func TestPropCoreInvariants(t *testing.T) {
 			if cfg.MaxToolCalls > 0 && s.ToolCalls > cfg.MaxToolCalls {
 				t.Fatalf("%d tool calls, over the limit of %d", s.ToolCalls, cfg.MaxToolCalls)
 			}
-			if checkHistory(t, cfg, s.Messages, full) {
+			cleared := checkHistory(t, cfg, s.Messages, full)
+			if cleared {
 				seen["clearing"]++
+			}
+			_, left := splitThinking(s.Messages)
+			_, all := splitThinking(full)
+			switch {
+			case !cleared && summaries == 0 && len(left) != len(all):
+				t.Fatalf("%d of %d thinking parts are left, though nothing was compacted", len(left), len(all))
+			case cleared && len(left) > 0:
+				seen["thinking after clearing"]++
+			case summaries > 0 && len(left) > 0:
+				seen["thinking after a summary"]++
 			}
 			checkPairs(t, s.Messages)
 
@@ -243,7 +318,7 @@ func TestPropCoreInvariants(t *testing.T) {
 			}
 		})
 	})
-	for _, want := range []string{"clearing", "summary 1", "summary 2", "completed", "max_turns", "budget"} {
+	for _, want := range []string{"clearing", "summary 1", "summary 2", "thinking after clearing", "thinking after a summary", "completed", "max_turns", "budget"} {
 		if seen[want] == 0 {
 			t.Errorf("no run got as far as %q", want)
 		}

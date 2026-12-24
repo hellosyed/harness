@@ -110,7 +110,7 @@ func checkReply(m provider.Message) error {
 	var ids []string
 	for _, p := range m.Parts {
 		switch p := p.(type) {
-		case provider.Text:
+		case provider.Text, provider.Thinking:
 		case provider.ToolCall:
 			if p.ID == "" {
 				return invalid("tool call to %q has no id", p.Name)

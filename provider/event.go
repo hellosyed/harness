@@ -1,6 +1,6 @@
 package provider
 
-// Event is one of TextDelta, ToolCallStart, ToolArgsDelta, ToolCallEnd, Usage
+// Event is one of TextDelta, Thinking, ToolCallStart, ToolArgsDelta, ToolCallEnd, Usage
 // or Stop.
 type Event interface{ isEvent() }
 
@@ -38,6 +38,10 @@ func (ToolCallStart) isEvent() {}
 func (ToolArgsDelta) isEvent() {}
 func (ToolCallEnd) isEvent()   {}
 func (Stop) isEvent()          {}
+
+// As an event, Thinking is a complete block. It is not sent piece by piece,
+// because it is of no use before its signature has arrived.
+func (Thinking) isEvent() {}
 
 // As an event, Usage is the running total for the call so far, so each one
 // replaces the last.

@@ -55,23 +55,26 @@ The details:
 - **The summary is made from the uncleared results.** Those that just became old enough to clear are still there to draw on.
 - **The old turns are sent to be summarized as text**, not as messages. Real tool calls would need the tools to be offered as well, and the model might call one.
 - **A blank or cut-off summary is not used.** The run goes on without replacing any messages, and asks again after the next turn. Results that were cleared stay cleared, so a later summary cannot draw on them. If the summarizing call itself fails, the run fails like it does for any other call.
+- **Compaction drops all thinking from the conversation**, that of the kept turns included. Claude's current models refuse thinking with an HTTP 400 when anything ahead of it has changed, and clearing a result or putting in a summary is such a change. Thinking that comes later is kept again. The API has its own ways to compact without this loss, but they are in beta and would tie the core to one provider.
 - **`Result.Messages` is the full transcript**, not the shortened conversation that the model sees.
 
 Known gaps:
 
 - When the kept turns alone are larger than `CompactAt`, every turn asks for a new summary.
 - Only the last call's prompt is measured. A turn with very large results can go over the model's context window before compaction gets to act.
+- Once a run is over `CompactAt`, most turns make another result old enough to clear, so the model keeps losing its thinking. A higher `CompactAt` is the way out.
+- The Anthropic adapter leaves out blank text, and `Collect` joins neighboring pieces of text. If either happens ahead of a thinking block in the same reply, the API may see that as a change and refuse the block.
 - A provider that reports no usage never triggers compaction or a token limit.
 
 ## Property tests
 
-`TestPropCoreInvariants` plays random runs with random limits, and checks after every step that calls and results are paired, that kept turns are whole, that older ones lost nothing but the text of results, and that every limit has room when a model call is due. It also fails if no run gets as far as clearing, a second summary, or one of the limits. `TestPropDeterministic` repeats every step, from the same state and from a stored copy, and compares the JSON.
+`TestPropCoreInvariants` plays random runs with random limits, and checks after every step that calls and results are paired, that kept turns are whole except for their thinking, that older ones lost nothing but that and the text of results, that thinking is only sent back after the very messages it first came after, and that every limit has room when a model call is due. It also fails if no run gets as far as clearing, a second summary, or one of the limits. `TestPropDeterministic` repeats every step, from the same state and from a stored copy, and compares the JSON.
 
 ## Stored form
 
 State is stored as JSON, so what goes in has to come out the same.
 
-- Each message part is wrapped in an object whose only key names its type: `{"text": {...}}`, `{"tool_call": {...}}` or `{"tool_result": {...}}`.
+- Each message part is wrapped in an object whose only key names its type: `{"text": {...}}`, `{"thinking": {...}}`, `{"tool_call": {...}}` or `{"tool_result": {...}}`.
 - Tool input and tool schemas are stored as JSON strings, not inlined. `encoding/json` refuses to inline malformed JSON, which a model can produce, and rewrites the whitespace and escapes of valid JSON.
 - JSON strings hold only valid UTF-8. The driver replaces invalid bytes in tool output before it reaches the state.
 
@@ -89,7 +92,7 @@ State is stored as JSON, so what goes in has to come out the same.
 - **Stop reasons without a counterpart are errors**, so that a refusal does not pass for a completed run. `model_context_window_exceeded` becomes `max_tokens`, since both mean that the reply was cut off.
 - **Tool input that is not a JSON object is sent back wrapped in one.** The API refuses anything else, and the model needs to see what it wrote to correct it.
 - **Redirects are not followed**, because `net/http` would pass the API key on to the other host.
-- **Thinking blocks are dropped.** Current models always think, and the API accepts a conversation with all of its thinking blocks removed, but the model then loses its earlier reasoning after every tool call. Keeping them needs a new kind of message part.
+- **Thinking blocks are kept and sent back unchanged**, redacted ones included. Without them the model loses its earlier reasoning after every tool call. A block arrives as one event rather than in pieces, because it is useless until its signature is there. One without a signature was cut off and is dropped, since the API would not take it back.
 - `testdata/anthropic` was written by hand from the examples in the API documentation. It is not a recording.
 
 ### The OpenAI adapter
@@ -104,7 +107,7 @@ Many servers offer the Chat Completions API, and they differ in the details. The
 - **Errors about credit or spending limits are not retried**, although they come as HTTP 429 like rate limits do.
 - **Refusals and filtered replies are errors**, as with Anthropic.
 - **The limit on a reply is sent as `max_completion_tokens`.** Newer OpenAI models refuse `max_tokens`. A server that knows only the old name may ignore the limit.
-- **Reasoning is dropped**, like thinking blocks are.
+- **Reasoning is dropped.** The API has no field to send it back in.
 
 ### Conformance
 

@@ -20,12 +20,23 @@ type Message struct {
 	Parts []Part `json:"parts"`
 }
 
-// Part is one of Text, ToolCall or ToolResult.
+// Part is one of Text, Thinking, ToolCall or ToolResult.
 type Part interface{ isPart() }
 
 // Text is plain text from the user or the model.
 type Text struct {
 	Text string `json:"text"`
+}
+
+// Thinking is reasoning that the model wants to see again in later requests. It
+// is only good for the provider it came from, which checks the signature, so it
+// has to go back unchanged. Text is often empty. When the provider keeps the
+// reasoning to itself altogether, Redacted has it in encrypted form and the
+// other fields are empty.
+type Thinking struct {
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
+	Redacted  string `json:"redacted"`
 }
 
 // ToolCall is the model's request to run a tool. Input is what the model
@@ -44,6 +55,7 @@ type ToolResult struct {
 }
 
 func (Text) isPart()       {}
+func (Thinking) isPart()   {}
 func (ToolCall) isPart()   {}
 func (ToolResult) isPart() {}
 
@@ -129,6 +141,7 @@ func stringToRaw(s *string) json.RawMessage {
 // partJSON wraps each part with exactly one field set, which names its type.
 type partJSON struct {
 	Text       *Text       `json:"text,omitempty"`
+	Thinking   *Thinking   `json:"thinking,omitempty"`
 	ToolCall   *ToolCall   `json:"tool_call,omitempty"`
 	ToolResult *ToolResult `json:"tool_result,omitempty"`
 }
@@ -148,12 +161,14 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		switch p := p.(type) {
 		case Text:
 			w.Parts[i].Text = &p
+		case Thinking:
+			w.Parts[i].Thinking = &p
 		case ToolCall:
 			w.Parts[i].ToolCall = &p
 		case ToolResult:
 			w.Parts[i].ToolResult = &p
 		default:
-			return nil, errors.New("provider: message part must be a Text, ToolCall or ToolResult value")
+			return nil, errors.New("provider: message part must be a Text, Thinking, ToolCall or ToolResult value")
 		}
 	}
 	return json.Marshal(w)
@@ -170,14 +185,24 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		out.Parts = make([]Part, len(w.Parts))
 	}
 	for i, p := range w.Parts {
-		switch {
-		case p.Text != nil && p.ToolCall == nil && p.ToolResult == nil:
+		types := 0
+		if p.Text != nil {
 			out.Parts[i] = *p.Text
-		case p.ToolCall != nil && p.Text == nil && p.ToolResult == nil:
+			types++
+		}
+		if p.Thinking != nil {
+			out.Parts[i] = *p.Thinking
+			types++
+		}
+		if p.ToolCall != nil {
 			out.Parts[i] = *p.ToolCall
-		case p.ToolResult != nil && p.Text == nil && p.ToolCall == nil:
+			types++
+		}
+		if p.ToolResult != nil {
 			out.Parts[i] = *p.ToolResult
-		default:
+			types++
+		}
+		if types != 1 {
 			return errors.New("provider: message part must have exactly one known type")
 		}
 	}

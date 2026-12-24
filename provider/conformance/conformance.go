@@ -68,7 +68,7 @@ func request() provider.Request {
 		Messages: []provider.Message{
 			{Role: provider.RoleUser, Parts: []provider.Part{provider.Text{Text: "task"}, provider.Text{Text: "summary"}}},
 			{Role: provider.RoleAssistant, Parts: []provider.Part{
-				provider.Text{}, call("a", "grep", `{ "q": "x" }`), call("b", "grep", `{"q": "cut`), call("c", "now", ``),
+				provider.Thinking{Signature: "c2ln"}, provider.Text{}, call("a", "grep", `{ "q": "x" }`), call("b", "grep", `{"q": "cut`), call("c", "now", ``),
 			}},
 			{Role: provider.RoleUser, Parts: []provider.Part{
 				provider.ToolResult{CallID: "a", Content: "found"},

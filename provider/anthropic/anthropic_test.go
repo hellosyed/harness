@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,7 @@ func TestAnthropicFixture(t *testing.T) {
 	}
 	want := provider.Reply{
 		Message: provider.Message{Role: provider.RoleAssistant, Parts: []provider.Part{
+			provider.Thinking{Text: "Two cities, two calls.", Signature: "RXhhbXBsZQ=="},
 			provider.Text{Text: "I'll check both cities."},
 			provider.ToolCall{ID: "toolu_01Paris", Name: "get_weather", Input: json.RawMessage(`{"location": "Paris"}`)},
 			provider.ToolCall{ID: "toolu_01Tokyo", Name: "get_weather", Input: json.RawMessage(`{"location": "Tokyo"}`)},
@@ -122,6 +124,37 @@ func TestUnknownAndPingEvents(t *testing.T) {
 	}
 	if want := hi(provider.StopEndTurn); !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestThinking(t *testing.T) {
+	block := func(index int, content string, deltas ...string) []string {
+		out := []string{fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":%s}`, index, content)}
+		for _, d := range deltas {
+			out = append(out, fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":%s}`, index, d))
+		}
+		return append(out, fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, index))
+	}
+	const empty = `{"type":"thinking","thinking":"","signature":""}`
+	got, err := replay(t, events(t, slices.Concat([]string{start},
+		// By default the API leaves the text out.
+		block(0, empty, `{"type":"thinking_delta","thinking":""}`, `{"type":"signature_delta","signature":"c2ln"}`),
+		block(1, `{"type":"redacted_thinking","data":"ZW5j"}`),
+		block(2, `{"type":"text","text":"hi"}`),
+		block(3, empty, `{"type":"thinking_delta","thinking":"a"}`, `{"type":"thinking_delta","thinking":"b"}`, `{"type":"signature_delta","signature":"c2ln"}`),
+		block(4, empty, `{"type":"thinking_delta","thinking":"cut off"}`),
+		[]string{ended("max_tokens"), stop})...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []provider.Part{
+		provider.Thinking{Signature: "c2ln"},
+		provider.Thinking{Redacted: "ZW5j"},
+		provider.Text{Text: "hi"},
+		provider.Thinking{Text: "ab", Signature: "c2ln"},
+	}
+	if !reflect.DeepEqual(got.Message.Parts, want) {
+		t.Errorf("got  %+v\nwant %+v", got.Message.Parts, want)
 	}
 }
 
@@ -319,6 +352,9 @@ func TestRequest(t *testing.T) {
 			{Role: provider.RoleAssistant, Parts: []provider.Part{
 				provider.Text{},
 				provider.Text{Text: "\n\n"},
+				provider.Thinking{Signature: "c2ln"},
+				provider.Thinking{Redacted: "ZW5j"},
+				provider.Thinking{Text: "from another provider"},
 				provider.ToolCall{ID: "1", Name: "grep", Input: json.RawMessage(`{"q": "x"}`)},
 				provider.ToolCall{ID: "2", Name: "grep", Input: json.RawMessage(`{"q": "cut`)},
 				provider.ToolCall{ID: "3", Name: "grep", Input: json.RawMessage(`[1]`)},
@@ -328,7 +364,7 @@ func TestRequest(t *testing.T) {
 				provider.ToolResult{CallID: "2", Content: "bad", IsError: true},
 				provider.ToolResult{CallID: "3"},
 			}},
-			{Role: provider.RoleAssistant}, // a reply that was only thinking
+			{Role: provider.RoleAssistant}, // an empty reply
 		},
 	})
 	if path != "POST /v1/messages" {
@@ -350,6 +386,8 @@ func TestRequest(t *testing.T) {
 		"messages": [
 			{"role": "user", "content": [{"type": "text", "text": "go"}]},
 			{"role": "assistant", "content": [
+				{"type": "thinking", "thinking": "", "signature": "c2ln"},
+				{"type": "redacted_thinking", "data": "ZW5j"},
 				{"type": "tool_use", "id": "1", "name": "grep", "input": {"q": "x"}},
 				{"type": "tool_use", "id": "2", "name": "grep", "input": {"invalid_input": "{\"q\": \"cut"}},
 				{"type": "tool_use", "id": "3", "name": "grep", "input": {"invalid_input": "[1]"}}

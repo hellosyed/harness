@@ -240,6 +240,60 @@ func TestCompactingRefusesOtherInputs(t *testing.T) {
 	}
 }
 
+// The API refuses thinking whose earlier messages have changed.
+func TestCompactionDropsThinking(t *testing.T) {
+	thinking := provider.Thinking{Signature: "s"}
+	think := func(cfg core.Config, s core.State, id string, context int64) (core.State, core.State, core.Effect) {
+		t.Helper()
+		in := reply(thinking, call(id, `{}`))
+		in.Usage = provider.Usage{Input: context}
+		before, _, err := core.Next(cfg, s, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, effect, err := core.Next(cfg, before, results(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return before, after, effect
+	}
+	has := func(s core.State) bool { return strings.Contains(encode(t, s.Messages), `"thinking"`) }
+
+	s, _ := grow(t, compactCfg, 3, 900)
+	if _, after, _ := think(compactCfg, s, "4a", 900); !has(after) {
+		t.Error("lost without compaction")
+	}
+	before, after, _ := think(compactCfg, s, "4a", 1001)
+	if has(after) {
+		t.Error("kept after clearing")
+	}
+	if !has(before) {
+		t.Error("the old state lost its thinking")
+	}
+
+	// Results this small are not cleared, so only the summary changes anything.
+	cfg := core.Config{CompactAt: 1000, KeepTurns: 1}
+	s = advance(t, core.Start{Prompt: "go"})
+	_, s, _ = think(cfg, s, "1", 900)
+	_, s, effect := think(cfg, s, "2", 5000)
+	ask, ok := effect.(core.Compact)
+	if !ok {
+		t.Fatalf("effect is %T, want Compact", effect)
+	}
+	if strings.Contains(encode(t, ask.Request), `"thinking"`) {
+		t.Error("the request for a summary has thinking in it")
+	}
+	for summary, want := range map[string]bool{"": true, "the gist": false} {
+		next, _, err := core.Next(cfg, s, core.Compacted{Summary: summary})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has(next) != want {
+			t.Errorf("with summary %q: thinking is there: %v, want %v", summary, !want, want)
+		}
+	}
+}
+
 // Older states share their messages with newer ones, so clearing has to copy.
 func TestClearingLeavesOldStatesAlone(t *testing.T) {
 	s, _ := grow(t, compactCfg, 3, 900)

@@ -88,6 +88,7 @@ func messages(m provider.Message) ([]apiMessage, error) {
 			if strings.TrimSpace(p.Text) != "" {
 				texts = append(texts, p.Text)
 			}
+		case provider.Thinking: // the API has no place for it
 		case provider.ToolCall:
 			rest.ToolCalls = append(rest.ToolCalls, apiCall{ID: p.ID, Type: "function", Function: apiFunction{
 				Name: p.Name, Arguments: string(wire.InputObject(p.Input)),

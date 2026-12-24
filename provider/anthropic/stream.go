@@ -18,23 +18,29 @@ type stream struct {
 	body   io.ReadCloser
 	events *sse.Reader
 
-	queue  []provider.Event  // decoded but not yet returned
-	blocks map[int]blockKind // content blocks that are open, by index
+	queue  []provider.Event // decoded but not yet returned
+	blocks map[int]*block   // content blocks that are open, by index
 	usage  provider.Usage
 	stop   string
 	done   error // what Next returns once the queue is empty
 }
 
+type block struct {
+	kind     blockKind
+	thinking provider.Thinking // so far
+}
+
 type blockKind int
 
 const (
-	ignoredBlock blockKind = iota // thinking, server tools and types yet to come
+	ignoredBlock blockKind = iota // server tools and types yet to come
 	textKind
+	thinkingKind
 	toolUseKind
 )
 
 func newStream(ctx context.Context, body io.ReadCloser) *stream {
-	return &stream{ctx: ctx, body: body, events: sse.NewReader(body), blocks: map[int]blockKind{}}
+	return &stream{ctx: ctx, body: body, events: sse.NewReader(body), blocks: map[int]*block{}}
 }
 
 func (s *stream) Close() error { return s.body.Close() }
@@ -79,14 +85,19 @@ type apiEvent struct {
 		Usage apiUsage `json:"usage"`
 	} `json:"message"`
 	ContentBlock struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		Type      string `json:"type"`
+		Text      string `json:"text"`
+		Thinking  string `json:"thinking"`
+		Signature string `json:"signature"`
+		Data      string `json:"data"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
 	} `json:"content_block"`
 	Delta struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
@@ -112,11 +123,19 @@ func (s *stream) handle(ev sse.Event) error {
 	case "content_block_start":
 		s.startBlock(e)
 	case "content_block_delta":
+		b := s.blocks[e.Index]
+		if b == nil {
+			return nil
+		}
 		// Server tools send input_json_delta too, so the block has to match.
-		switch kind := s.blocks[e.Index]; {
-		case kind == textKind && e.Delta.Type == "text_delta":
+		switch {
+		case b.kind == textKind && e.Delta.Type == "text_delta":
 			s.emit(provider.TextDelta{Text: e.Delta.Text})
-		case kind == toolUseKind && e.Delta.Type == "input_json_delta":
+		case b.kind == thinkingKind && e.Delta.Type == "thinking_delta":
+			b.thinking.Text += e.Delta.Thinking
+		case b.kind == thinkingKind && e.Delta.Type == "signature_delta":
+			b.thinking.Signature += e.Delta.Signature
+		case b.kind == toolUseKind && e.Delta.Type == "input_json_delta":
 			s.emit(provider.ToolArgsDelta{Index: e.Index, JSON: e.Delta.PartialJSON})
 		}
 	case "content_block_stop":
@@ -137,25 +156,43 @@ func (s *stream) handle(ev sse.Event) error {
 func (s *stream) emit(ev provider.Event) { s.queue = append(s.queue, ev) }
 
 func (s *stream) startBlock(e apiEvent) {
-	switch e.ContentBlock.Type {
+	b := &block{}
+	s.blocks[e.Index] = b
+	switch start := e.ContentBlock; start.Type {
 	case "text":
-		s.blocks[e.Index] = textKind
-		if e.ContentBlock.Text != "" {
-			s.emit(provider.TextDelta{Text: e.ContentBlock.Text})
+		b.kind = textKind
+		if start.Text != "" {
+			s.emit(provider.TextDelta{Text: start.Text})
 		}
+	case "thinking":
+		b.kind = thinkingKind
+		b.thinking = provider.Thinking{Text: start.Thinking, Signature: start.Signature}
+	case "redacted_thinking":
+		b.kind = thinkingKind
+		b.thinking = provider.Thinking{Redacted: start.Data}
 	case "tool_use":
-		s.blocks[e.Index] = toolUseKind
-		s.emit(provider.ToolCallStart{Index: e.Index, ID: e.ContentBlock.ID, Name: e.ContentBlock.Name})
-	default:
-		s.blocks[e.Index] = ignoredBlock
+		b.kind = toolUseKind
+		s.emit(provider.ToolCallStart{Index: e.Index, ID: start.ID, Name: start.Name})
 	}
 }
 
 func (s *stream) stopBlock(index int) {
-	if s.blocks[index] == toolUseKind {
-		s.emit(provider.ToolCallEnd{Index: index})
+	b := s.blocks[index]
+	if b == nil {
+		return
 	}
 	delete(s.blocks, index)
+	switch b.kind {
+	case thinkingKind:
+		// Without a signature the block was cut off, and the API would not take
+		// it back.
+		if b.thinking.Signature != "" || b.thinking.Redacted != "" {
+			s.emit(b.thinking)
+		}
+	case toolUseKind:
+		s.emit(provider.ToolCallEnd{Index: index})
+	default:
+	}
 }
 
 // addUsage takes over the counts that u has. They are running totals, and an

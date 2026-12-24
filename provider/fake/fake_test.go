@@ -17,6 +17,7 @@ import (
 var turn = fake.Turn{
 	Parts: []provider.Part{
 		provider.Text{Text: "naïve text — with several words in it"},
+		provider.Thinking{Text: "hm", Signature: "s"},
 		provider.ToolCall{ID: "1", Name: "echo", Input: json.RawMessage(`{"text": "héllo there"}`)},
 	},
 	Usage: provider.Usage{Input: 3, Output: 4, CacheRead: 5, CacheWrite: 6},

@@ -111,6 +111,8 @@ func (t Turn) events(random *rand.Rand) []provider.Event {
 			for _, chunk := range split(random, p.Text) {
 				events = append(events, provider.TextDelta{Text: chunk})
 			}
+		case provider.Thinking:
+			events = append(events, p)
 		case provider.ToolCall:
 			stop = provider.StopToolUse
 			events = append(events, provider.ToolCallStart{Index: i, ID: p.ID, Name: p.Name})

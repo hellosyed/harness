@@ -245,6 +245,7 @@ func TestRequest(t *testing.T) {
 			{Role: provider.RoleUser, Parts: []provider.Part{provider.Text{Text: "go"}, provider.Text{Text: "on"}}},
 			{Role: provider.RoleAssistant, Parts: []provider.Part{
 				provider.Text{Text: "\n\n"},
+				provider.Thinking{Text: "from another provider", Signature: "c2ln"},
 				provider.ToolCall{ID: "1", Name: "grep", Input: json.RawMessage(`{"q": "x"}`)},
 				provider.ToolCall{ID: "2", Name: "grep", Input: json.RawMessage(`{"q": "cut`)},
 			}},
@@ -253,7 +254,7 @@ func TestRequest(t *testing.T) {
 				provider.ToolResult{CallID: "2", Content: "bad", IsError: true},
 				provider.Text{Text: "more"},
 			}},
-			{Role: provider.RoleAssistant}, // a reply that was only thinking
+			{Role: provider.RoleAssistant, Parts: []provider.Part{provider.Thinking{Signature: "c2ln"}}},
 		},
 	})
 	if err != nil {

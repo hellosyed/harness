@@ -37,6 +37,9 @@ func compact(cfg Config, s State) (State, Effect) {
 	cut := firstKept(cfg, original)
 	var freed int
 	s.Messages, freed = clearResults(original, cut)
+	if freed > 0 {
+		s.Messages = dropThinking(s.Messages)
+	}
 	if s.ContextTokens-int64(freed/bytesPerToken) <= cfg.CompactAt {
 		return s, nil
 	}
@@ -78,7 +81,23 @@ func clearResults(msgs []provider.Message, end int) ([]provider.Message, int) {
 	return msgs, freed
 }
 
-// summaryRequest asks for a summary of msgs. They are sent as text, because a
+// dropThinking returns msgs without any thinking. Compaction needs it because a
+// provider can refuse thinking once something ahead of it has changed. All of
+// it goes, including that of the turns to keep, since it all follows the change
+// or has lost its use.
+func dropThinking(msgs []provider.Message) []provider.Message {
+	msgs = slices.Clone(msgs)
+	for i, m := range msgs {
+		// The parts are shared with older states, so they have to be copied.
+		msgs[i].Parts = slices.DeleteFunc(slices.Clone(m.Parts), func(p provider.Part) bool {
+			_, ok := p.(provider.Thinking)
+			return ok
+		})
+	}
+	return msgs
+}
+
+// summaryRequest asks for a summary of msgs, without their thinking. They are sent as text, because a
 // request with real tool calls in it would have to offer the tools, and the
 // model might then call one.
 func summaryRequest(cfg Config, msgs []provider.Message) provider.Request {
@@ -125,7 +144,7 @@ func compacted(cfg Config, s State, in Compacted) (State, Effect, error) {
 			provider.Text{Text: summaryIntro + in.Summary},
 		}}
 		kept := s.Messages[firstKept(cfg, s.Messages):]
-		s.Messages = append([]provider.Message{first}, kept...)
+		s.Messages = append([]provider.Message{first}, dropThinking(kept)...)
 	}
 	// ContextTokens still has the old size, so asking whether to compact again
 	// would never end.

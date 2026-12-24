@@ -34,6 +34,19 @@ type textBlock struct {
 	Text string `json:"text"`
 }
 
+// thinkingBlock always has its text, because the API wants the field even when
+// it is empty.
+type thinkingBlock struct {
+	Type      string `json:"type"`
+	Thinking  string `json:"thinking"`
+	Signature string `json:"signature"`
+}
+
+type redactedBlock struct {
+	Type string `json:"type"`
+	Data string `json:"data"`
+}
+
 type toolUseBlock struct {
 	Type  string          `json:"type"`
 	ID    string          `json:"id"`
@@ -71,6 +84,13 @@ func newRequest(req provider.Request) (apiRequest, error) {
 				if strings.TrimSpace(p.Text) != "" {
 					msg.Content = append(msg.Content, textBlock{Type: "text", Text: p.Text})
 				}
+			case provider.Thinking:
+				// Thinking without a signature did not come from this API.
+				if p.Redacted != "" {
+					msg.Content = append(msg.Content, redactedBlock{Type: "redacted_thinking", Data: p.Redacted})
+				} else if p.Signature != "" {
+					msg.Content = append(msg.Content, thinkingBlock{Type: "thinking", Thinking: p.Text, Signature: p.Signature})
+				}
 			case provider.ToolCall:
 				msg.Content = append(msg.Content, toolUseBlock{Type: "tool_use", ID: p.ID, Name: p.Name, Input: wire.InputObject(p.Input)})
 			case provider.ToolResult:
@@ -79,7 +99,7 @@ func newRequest(req provider.Request) (apiRequest, error) {
 				return apiRequest{}, fmt.Errorf("anthropic: cannot send a %T", p)
 			}
 		}
-		// A reply that was only thinking has nothing left to send.
+		// The API refuses messages without content.
 		if len(msg.Content) > 0 {
 			out.Messages = append(out.Messages, msg)
 		}

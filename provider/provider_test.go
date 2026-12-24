@@ -20,6 +20,9 @@ func TestJSONRoundTrip(t *testing.T) {
 	message := provider.Message{Role: provider.RoleAssistant, Parts: []provider.Part{
 		provider.Text{},
 		provider.Text{Text: "a <b> & \u2028 \"c\"\n"},
+		provider.Thinking{Text: "a <b>\n", Signature: "c2ln+/=="},
+		provider.Thinking{Signature: "text left out"},
+		provider.Thinking{Redacted: "ZW5j"},
 		provider.ToolCall{ID: "1", Name: "spaced", Input: json.RawMessage(`{ "q": "<a&b>",  "n": 1.0 }`)},
 		provider.ToolCall{ID: "2", Name: "malformed", Input: json.RawMessage(`{"q": "cut o`)},
 		provider.ToolCall{ID: "3", Name: "empty", Input: json.RawMessage{}},
@@ -84,6 +87,7 @@ func TestMessageRejectsBadParts(t *testing.T) {
 		`{"parts":[{}]}`,
 		`{"parts":[{"image":{}}]}`,
 		`{"parts":[{"text":{"text":"a"},"tool_result":{}}]}`,
+		`{"parts":[{"thinking":{},"tool_call":{}}]}`,
 	} {
 		var m provider.Message
 		if err := json.Unmarshal([]byte(data), &m); err == nil {

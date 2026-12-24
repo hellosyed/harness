@@ -45,6 +45,8 @@ func Collect(s Stream) (Reply, error) {
 				}
 			}
 			parts = append(parts, Text(ev))
+		case Thinking:
+			parts = append(parts, ev)
 		case ToolCallStart:
 			if _, ok := open[ev.Index]; ok {
 				return Reply{Usage: reply.Usage}, errors.New("provider: tool call started twice")
