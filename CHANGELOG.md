@@ -1,0 +1,22 @@
+# Changelog
+
+## v0.1.0
+
+The first release: a provider-agnostic agent loop in Go, without an agent framework or an LLM SDK.
+
+- A pure state machine for the loop, `agent/core`, whose state can be stored as JSON after any step.
+- Streaming adapters for the Anthropic Messages API and for OpenAI's Chat Completions API, which Ollama and vLLM offer too.
+- Typed tools with schemas from Go structs. Safe ones run in parallel, and failures become results. Three tools that read files are built in.
+- Retries with backoff, limits on turns, tokens, tool calls and time, and compaction of long conversations.
+- The model's thinking is kept and sent back, with Anthropic only.
+- Events, transcripts as JSON Lines, and OpenTelemetry spans.
+
+### Not tested yet
+
+- **It has never been run against a live model**, neither Claude nor one behind the Chat Completions API. That includes Ollama and vLLM.
+- The replies that the adapters are tested with were written by hand from the API documentation. They are not recordings.
+- In particular, no live API has confirmed that thinking is accepted when it is sent back, or that compaction avoids the errors it is meant to avoid.
+
+### Known limits
+
+Two providers, no MCP client, no image or file inputs, no prompt caching with Anthropic. The API can still change before v1.

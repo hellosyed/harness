@@ -191,4 +191,5 @@ invoke_agent
 - **`Done` is the last event of every run**, however the run ends, and carries what `Run` returns. The messages in the `MessageAdded` events are the same as those in the result.
 - **Starts of parallel calls are reported in call order**, before the first of them runs. Observers then see the same order every time. The ends come as they happen.
 - An observer receives text as it arrives, before the reply is known to be complete. Text from a reply that fails later never reaches the transcript, and a `Retry` event says that the reply starts over. The CLI cannot take back what it has printed, and holding text back until the reply is complete would defeat streaming.
+- **The CLI is tested against golden files**: what it prints and the transcript it writes, for two runs of a scripted model. Retries are not among them, because their waits are random.
 - The registry decides which tools the model sees, in registration order. `Run` ignores `Config.Tools`.
